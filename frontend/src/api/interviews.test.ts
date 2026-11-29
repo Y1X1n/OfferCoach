@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, clearAccessToken } from './client'
-import { getAnswerFeedback, getFeedbackStatus } from './interviews'
+import { generateAnswerFeedback, getAnswerFeedback, getFeedbackStatus } from './interviews'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -69,5 +69,28 @@ describe('getAnswerFeedback', () => {
 
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(404)
+  })
+})
+
+describe('generateAnswerFeedback', () => {
+  it('同步评分使用放宽的超时，避免推理模型 30s 被中断', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        feedbackId: '50002',
+        answerId: '40001',
+        overallScore: 6.7,
+        dimensions: { content: 7, structure: 7, depth: 5.2, fit: 6.8, language: 8.3 },
+        strengths: [],
+        improvements: [],
+        evidence: [],
+      }),
+    )
+    const timeoutSpy = vi.spyOn(window, 'setTimeout')
+
+    await generateAnswerFeedback('146', '40001')
+
+    expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 150_000)
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST')
+    timeoutSpy.mockRestore()
   })
 })

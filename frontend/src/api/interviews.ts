@@ -342,14 +342,16 @@ export async function getAnswerFeedback(interviewId: string, answerId: string): 
 
 /**
  * 主动触发评分并直接返回结果；用于轮询超时后的重试。
+ * 同步等待完整模型调用（推理模型可达 40s+），因此单独放宽超时。
  */
 export async function generateAnswerFeedback(
   interviewId: string,
   answerId: string,
+  timeoutMs = 150_000,
 ): Promise<Feedback> {
   const res = await request<FeedbackDto>(
     `/interviews/${encodeURIComponent(interviewId)}/answers/${encodeURIComponent(answerId)}/feedback`,
-    { method: 'POST' },
+    { method: 'POST', timeoutMs },
   )
   return mapFeedback(res, answerId)
 }

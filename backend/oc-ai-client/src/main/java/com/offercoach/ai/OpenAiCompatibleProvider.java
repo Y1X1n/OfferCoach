@@ -30,7 +30,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleProvider.class);
     private static final String PROVIDER = "openai-compatible";
-    private static final int PROBE_MAX_TOKENS = 8;
+    private static final int PROBE_MAX_TOKENS = 2048;
     private static final double PROBE_TEMPERATURE = 0.0;
 
     private final AiRuntimeConfigService runtimeConfig;
@@ -189,8 +189,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
                     HttpResponse.BodyHandlers.ofString());
             requireSuccess(response.statusCode(), response.body(), permit);
             JsonNode root = objectMapper.readTree(response.body());
-            String text =
-                    root.path("choices").path(0).path("message").path("content").asText("");
+            String text = requireContent(root, permit);
             int tokensIn = root.path("usage").path("prompt_tokens").asInt(estimateTokens(systemPrompt + userPrompt));
             int tokensOut = root.path("usage").path("completion_tokens").asInt(estimateTokens(text));
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000;
@@ -229,8 +228,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
                     HttpResponse.BodyHandlers.ofString());
             requireSuccess(response.statusCode(), response.body(), permit);
             JsonNode root = objectMapper.readTree(response.body());
-            String text =
-                    root.path("choices").path(0).path("message").path("content").asText("");
+            String text = requireContent(root, permit);
             int tokensIn = root.path("usage").path("prompt_tokens").asInt(estimateTokens(systemPrompt + userPrompt));
             int tokensOut = root.path("usage").path("completion_tokens").asInt(estimateTokens(text));
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000;
@@ -245,6 +243,36 @@ public class OpenAiCompatibleProvider implements AiProvider {
             Thread.currentThread().interrupt();
             throw new AiUnavailableException("AI 请求被中断", ex);
         }
+    }
+
+    /**
+     * 取正文并拒绝空内容。
+     *
+     * <p>推理模型会把输出预算先花在 reasoning 上：预算偏小时 {@code content} 为空、
+     * {@code finish_reason=length}。此时上游是 200，但业务拿不到任何可用结果。
+     * 探测端点若把这种情况当成功，运维会以为配置可用，实际评分全在降级；
+     * 业务调用若当成功，就会落一条空反馈。空正文按上游失败计入熔断，
+     * 避免用错误配置把每次请求都拖到超时。</p>
+     */
+    static String requireContent(JsonNode root, AiCallGuard.Permit permit) {
+        String text =
+                root.path("choices").path(0).path("message").path("content").asText("");
+        if (!text.isBlank()) {
+            return text;
+        }
+        String finishReason = root.path("choices").path(0).path("finish_reason").asText("");
+        int reasoningChars = root.path("choices")
+                .path(0)
+                .path("message")
+                .path("reasoning_content")
+                .asText("")
+                .length();
+        String hint = reasoningChars > 0 ? "，推理过程已占用输出预算" : "";
+        permit.failure();
+        throw new AiUnavailableException("模型返回正文为空（finish_reason="
+                + (finishReason.isBlank() ? "unknown" : finishReason)
+                + hint
+                + "），请调大 max-tokens 后重试");
     }
 
     private HttpRequest request(

@@ -665,7 +665,7 @@ data: {"ts":"2026-11-07T09:40:10Z"}
 - `GET /interviews/{id}/answers/{answerId}` → 回答原文、时长、状态。
 - `GET /interviews/{id}/answers/{answerId}/feedback/status` → 评分状态（`SCORING` / `READY` / `FAILED` / `REJECTED`），始终 `200`；新客户端据此决定是否继续等待。
 - `GET /interviews/{id}/answers/{answerId}/feedback` → 权威评分结果（FREE 套餐 `rewrittenAnswer` 为 `null`）；异步生成期间返回 `404 RESOURCE_NOT_FOUND`，旧客户端可每 500–1000ms 轮询（新客户端应先用 status 端点）。
-- `POST /interviews/{id}/answers/{answerId}/feedback` → 主动触发并同步返回评分；用于轮询超时后的重试。幂等，不重复扣额度。
+- `POST /interviews/{id}/answers/{answerId}/feedback` → 主动触发并同步返回评分；用于轮询超时后的重试。幂等，不重复扣额度。该调用会同步等待完整模型输出，客户端超时应明显长于普通 JSON 请求（推理模型单题实测约 40s，建议 150s）。
 
 ```json
 
@@ -919,10 +919,11 @@ data: {"feedbackId":"50001","overallScore":8.1,"dimensions":{"content":8.5,"stru
 |---|---|---|
 | GET | `/admin/ai-config` | 当前启用状态、Base URL、主/小模型、`hasApiKey`、`apiKeyMasked`、更新时间与操作人 |
 | PUT | `/admin/ai-config` | `{enabled,baseUrl,model,smallModel,apiKey?,clearApiKey?}`；Key 留空保留旧值 |
-| POST | `/admin/ai-config/test` | 用当前配置发极小请求，返回 `{ok,model,latencyMs,message}`；不可用 503 |
+| POST | `/admin/ai-config/test` | 用当前配置发一次探测请求，返回 `{ok,model,latencyMs,message}`；正文为空或不可用返回 503 |
 
 - Key 使用 AES-GCM 加密存储，接口与审计永不返回明文；保存后运行时缓存立即失效。
 - 未配置 `OC_AI_SECRET` 时拒绝保存 Key；URL/模型仍可保存。
+- 探测请求预留 2048 输出 tokens 并校验正文非空：推理模型会把预算先花在 reasoning 上，正文为空时即使上游 200 也按不可用返回，避免“连接成功但业务全降级”。
 
 ### 11.4 用户权限
 
