@@ -54,8 +54,8 @@ public final class FeedbackScorer {
     private static final List<String> PRINCIPLE_MARKERS = List.of("原理", "为什么", "机制", "底层", "如何工作", "实现原理");
     /** 非技术岗的专业深度信号：看评估、判断依据、流程规范、风险处置与复盘。 */
     private static final List<String> PROFESSIONAL_DEPTH_MARKERS = List.of(
-            "评估", "判断", "依据", "流程", "规范", "制度", "核对", "风险", "观察", "处置", "抢救", "交接", "记录", "复盘", "宣教", "沟通", "分级", "安全",
-            "并发症", "感染", "跌倒", "医嘱", "患者", "客户", "方案", "优先级", "复盘");
+            "评估", "判断", "依据", "流程", "规范", "制度", "核对", "风险", "观察", "处置", "交接", "记录", "复盘", "沟通", "分级", "安全", "异常", "优先级",
+            "方案");
     /** 题干无法抽出任何关键词时的哨兵值：表示「无法判断相关性」，不等同于跑题。 */
     private static final double UNKNOWN_RELEVANCE = -1.0;
     /** 中文高频虚词组合，作为题干关键词时没有区分度。 */
@@ -780,10 +780,10 @@ public final class FeedbackScorer {
                 addIf(result, focus == Focus.DESIGN, "补充容量、一致性与可用性目标，并解释为什么没选其他方案");
             }
             case PROFESSIONAL -> {
-                addIf(result, !analysis.goal(), "先交代患者或业务情境、你的目标，再进入做法");
-                addIf(result, !analysis.action(), "补你具体做了什么：先评估什么、采取哪些措施、什么时候升级给上级或医生");
+                addIf(result, !analysis.goal(), "先交代服务对象或业务情境、你的目标，再进入做法");
+                addIf(result, !analysis.action(), "补你具体做了什么：先评估什么、采取哪些措施、什么时候升级给上级或对应专业角色");
                 addIf(result, analysis.tradeoffs() == 0, "说明你如何判断风险与优先级，以及为什么选这个处置而不是另一个");
-                addIf(result, !analysis.result(), "补结果：患者或客户反馈、质量指标、不良事件变化");
+                addIf(result, !analysis.result(), "补结果：服务对象反馈、质量指标、异常事件变化");
                 addIf(result, !analysis.reflection(), "加一段复盘：如果重来，你会改哪一步");
                 addIf(result, analysis.structureMarkers() < 2, "按“情境-判断-处置-结果-复盘”组织回答，避免一条线讲到底");
             }

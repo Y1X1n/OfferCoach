@@ -71,9 +71,8 @@ public final class TemplateQuestionFactory {
         Map<String, List<String>> templates = technical ? TECHNICAL_TEMPLATES : NON_TECHNICAL_TEMPLATES;
         List<String> options = templates.getOrDefault(slot.dimension(), List.of("请介绍一段与岗位相关的经历。"));
         String text = options.get(Math.floorMod(seq - 1, options.size()));
-        String skill = context.skills().isEmpty()
-                ? null
-                : context.skills().get(Math.floorMod(seq - 1, context.skills().size()));
+        List<String> jdKeywords = context.searchableKeywords();
+        String skill = jdKeywords.isEmpty() ? null : jdKeywords.get(Math.floorMod(seq - 1, jdKeywords.size()));
         String project = context.projects().isEmpty()
                 ? null
                 : context.projects()

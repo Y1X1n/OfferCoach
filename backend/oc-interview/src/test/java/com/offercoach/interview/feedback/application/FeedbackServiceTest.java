@@ -184,6 +184,8 @@ class FeedbackServiceTest {
         assertThat(prepared.feedback().dimensions()).hasSize(5);
         assertThat(prepared.feedback().dimensions().get("content").doubleValue())
                 .isGreaterThanOrEqualTo(8.0);
+        assertThat(prepared.feedback().dimensions().get("language").doubleValue())
+                .isGreaterThanOrEqualTo(7.0);
         assertThat(prepared.feedback().overallScore().doubleValue()).isGreaterThanOrEqualTo(6.8);
         assertThat(prepared.feedback().degraded()).isFalse();
         assertThat(prepared.feedback().model()).contains("deepseek-chat");
@@ -246,14 +248,47 @@ class FeedbackServiceTest {
     }
 
     @Test
-    void fitDoesNotTrackContentCoverage() {
-        // 覆盖度相同（coverage 不变），但去掉 JD 关键词命中后 fit 应明显下降而 content 不变。
-        String noJd = AI_JSON.replace(
-                "\"structure\":\"PARTIAL\",\"language\":\"CLEAR\"", "\"structure\":\"PARTIAL\",\"language\":\"CLEAR\"");
+    void shortAnswerCannotScoreHigh() {
+        String shortAnswer = "我先核对患者身份和药物剂量。";
+        InterviewAnswer shortInput =
+                new InterviewAnswer(7L, 10L, 7L, 42L, "TEXT", shortAnswer, null, "SUBMITTED", null, null, null);
+        when(answerRepository.findOwnedByAnswer(42L, 7L)).thenReturn(Optional.of(shortInput));
+        when(feedbackRepository.findByRequestId("fb:7")).thenReturn(Optional.empty());
+        String shortJson = AI_JSON.replace("核对医嘱的完整性、患者身份和药物剂量", "我先核对患者身份");
         when(aiGateway.available()).thenReturn(true);
         when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
                 .thenReturn(Optional.of(
-                        new AiProvider.AiResult(noJd, "openai-compatible", "deepseek-chat", 100, 80, 1200)));
+                        new AiProvider.AiResult(shortJson, "openai-compatible", "deepseek-chat", 100, 80, 1200)));
+
+        FeedbackService.Prepared prepared = service.prepare(42L, 7L);
+
+        assertThat(prepared.feedback().dimensions().get("content").doubleValue())
+                .isLessThanOrEqualTo(2.0);
+        assertThat(prepared.feedback().dimensions().get("language").doubleValue())
+                .isLessThanOrEqualTo(2.5);
+        assertThat(prepared.feedback().overallScore().doubleValue()).isLessThan(3.5);
+    }
+
+    @Test
+    void invalidCoverageFallsBackToHeuristic() {
+        String invalid = AI_JSON.replace("\"EXPLAINED\"", "\"UNKNOWN\"");
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(Optional.of(
+                        new AiProvider.AiResult(invalid, "openai-compatible", "deepseek-chat", 100, 80, 1200)));
+
+        FeedbackService.Prepared prepared = service.prepare(42L, 5L);
+
+        assertThat(prepared.feedback().degraded()).isTrue();
+        assertThat(prepared.feedback().provider()).isEqualTo("heuristic");
+    }
+
+    @Test
+    void fitDoesNotTrackContentCoverage() {
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(Optional.of(
+                        new AiProvider.AiResult(AI_JSON, "openai-compatible", "deepseek-chat", 100, 80, 1200)));
         when(contextBuilder.build(any(), any()))
                 .thenReturn(new QuestionContext(
                         "通用", List.of("完全无关关键词甲乙丙"), List.of(), List.of(), "", "注册护士", List.of("完全无关关键词甲乙丙")));

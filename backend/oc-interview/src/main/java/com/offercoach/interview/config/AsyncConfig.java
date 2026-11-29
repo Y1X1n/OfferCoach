@@ -37,7 +37,24 @@ public class AsyncConfig {
     }
 
     /**
-     * AI 相关后台任务：出题、简历解析、反馈生成与报告生成，与 SSE 连接池隔离。
+     * 反馈评分：每题一次主模型调用（最长 60s），单独成池，避免把出题/简历解析挤到队列里。
+     */
+    @Bean(name = "feedbackExecutor")
+    public Executor feedbackExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(128);
+        executor.setThreadNamePrefix("oc-feedback-");
+        executor.setTaskDecorator(new MdcTaskDecorator());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(20);
+        executor.initialize();
+        return executor;
+    }
+
+    /**
+     * AI 相关后台任务：出题、简历解析与报告生成，与 SSE / 反馈评分线程池隔离。
      */
     @Bean(name = "aiExecutor")
     public Executor aiExecutor() {

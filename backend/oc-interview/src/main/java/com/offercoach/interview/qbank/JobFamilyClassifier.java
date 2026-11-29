@@ -27,6 +27,8 @@ public final class JobFamilyClassifier {
      */
     private static final List<String> NON_TECHNICAL_TITLE_HINTS = List.of(
             "产品经理",
+            "产品专员",
+            "项目经理",
             "运营",
             "销售",
             "市场",
@@ -39,6 +41,7 @@ public final class JobFamilyClassifier {
             "客服",
             "教师",
             "讲师",
+            "编辑",
             "护士",
             "医生",
             "药师",
@@ -149,8 +152,8 @@ public final class JobFamilyClassifier {
                     "数据",
                     List.of(
                             "数据分析", "数据开发", "数仓", "数据仓库", "指标体系", "etl", "报表", "数据平台", "大数据", "spark", "hadoop",
-                            "flink", "hive", "bi")),
-            new Rule("算法", List.of("算法", "数据结构", "leetcode", "机器学习", "深度学习", "推荐", "nlp", "cv", "计算机视觉", "搜广推")),
+                            "flink", "hive", "商业智能")),
+            new Rule("算法", List.of("算法", "数据结构", "leetcode", "机器学习", "深度学习", "推荐", "nlp", "计算机视觉", "搜广推")),
             new Rule("系统设计", List.of("系统设计", "架构师", "架构设计", "高可用", "高并发", "分布式", "中间件", "微服务", "ddd")),
             new Rule(
                     "后端",
@@ -160,6 +163,13 @@ public final class JobFamilyClassifier {
                             "java",
                             "spring",
                             "golang",
+                            "go语言",
+                            "go 语言",
+                            "go开发",
+                            "go 开发",
+                            "gin",
+                            "goroutine",
+                            "beego",
                             "python",
                             "mysql",
                             "redis",
@@ -230,7 +240,10 @@ public final class JobFamilyClassifier {
             }
         }
         Rule best = null;
-        int bestHits = MIN_BODY_HITS - 1;
+        // 标题已经出现「工程师/开发/研发/分析」等技术角色名词时，正文一个技术命中即可，
+        // 避免只有 Java/Go 一个词的稀疏 JD 被误判成非技术岗。
+        int minBodyHits = containsAny(titleText, TECHNICAL_ROLE_NOUNS) ? 1 : MIN_BODY_HITS;
+        int bestHits = minBodyHits - 1;
         for (Rule rule : RULES) {
             int hits = countHits(bodyText, rule.keywords());
             if (hits > bestHits) {

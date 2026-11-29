@@ -70,6 +70,16 @@ class FeedbackScorerTest {
     }
 
     @Test
+    void professionalFallbackTextIsRoleNeutral() {
+        FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
+                "我先按客户价值和流失风险做分层，和团队对齐续约方案，逐户跟进并把异议记录进 CRM；季度续约率提升了 15%。",
+                "你如何推进区域客户续约？", List.of("客户分层", "续约动作", "结果"), List.of("客户关系"), false, "DEPTH", false));
+
+        String text = String.join(" ", result.strengths()) + " " + String.join(" ", result.improvements());
+        assertThat(text).doesNotContain("患者", "医生", "护理", "医嘱", "抢救");
+    }
+
+    @Test
     void behaviorQuestionGivesConflictAndReflectionFeedback() {
         FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
                 "当时和产品在排期上有冲突，我组织了对齐会，列出风险和取舍，说服大家先上线核心流程。" + "最终按时交付，复盘后我们把需求评审提前了一周。",

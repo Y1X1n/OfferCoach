@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -45,6 +46,18 @@ public class QuestionGroundingService {
     private static final int MAX_EXCERPT_CHARS = 360;
     private static final int MAX_SOURCES = 8;
     private static final int MAX_SOURCE_KEYWORDS = 3;
+    private static final List<String> INJECTION_MARKERS = List.of(
+            "ignore previous",
+            "ignore all previous",
+            "忽略以上",
+            "忽略之前",
+            "忽略上述",
+            "忽略前面",
+            "system prompt",
+            "you are now",
+            "现在你是",
+            "不要遵守",
+            "disregard");
     private static final TypeReference<List<ToolDtos.SearchResult>> RESULT_LIST = new TypeReference<>() {};
 
     private final AiToolGateway toolGateway;
@@ -93,6 +106,7 @@ public class QuestionGroundingService {
         List<String> attempted = new ArrayList<>();
         String status = "MISS";
         String reason = null;
+        boolean degraded = false;
         for (String query : planned) {
             try {
                 attempted.add(query);
@@ -102,26 +116,31 @@ public class QuestionGroundingService {
                         sources.putIfAbsent(source.url(), source);
                     }
                 }
-                if (!sources.isEmpty()) {
+                if (!sources.isEmpty() && !degraded) {
                     status = "HIT";
                 }
             } catch (GroundingLimitedException exception) {
-                status = "LIMITED";
+                degraded = true;
+                status = sources.isEmpty() ? "LIMITED" : "PARTIAL";
                 reason = "DAILY_LIMIT";
                 break;
             } catch (RuntimeException exception) {
+                degraded = true;
                 status = sources.isEmpty() ? "FAILED" : "PARTIAL";
                 reason = exception.getClass().getSimpleName();
                 log.warn("出题检索失败，改用 JD/简历生成：reason={}", reason);
             }
         }
         List<Source> selected = sources.values().stream().limit(MAX_SOURCES).toList();
-        if (selected.isEmpty() && "HIT".equals(status)) {
-            status = "MISS";
-        }
-        if (!selected.isEmpty()) {
-            status = "HIT";
-            reason = null;
+        if (selected.isEmpty()) {
+            if ("HIT".equals(status)) {
+                status = "MISS";
+            }
+        } else {
+            status = degraded ? "PARTIAL" : "HIT";
+            if (!degraded) {
+                reason = null;
+            }
         }
         return new Grounding(attempted, selected, status, reason);
     }
@@ -137,7 +156,7 @@ public class QuestionGroundingService {
                     SCENE,
                     CACHE_PROVIDER,
                     "cache",
-                    "DEGRADED",
+                    "SUCCESS",
                     null,
                     null,
                     null,
@@ -227,7 +246,7 @@ public class QuestionGroundingService {
                 unique.add(normalized);
             }
         }
-        int maxQueries = Math.max(1, properties.getQuestion().getSearchMaxQueries());
+        int maxQueries = Math.min(3, Math.max(1, properties.getQuestion().getSearchMaxQueries()));
         return unique.stream().limit(maxQueries).toList();
     }
 
@@ -235,12 +254,15 @@ public class QuestionGroundingService {
         if (result == null || result.url() == null || result.url().isBlank()) {
             return null;
         }
-        String title = firstNonBlank(result.title(), result.siteName(), result.url());
+        String title = sanitizeInjection(firstNonBlank(result.title(), result.siteName(), result.url()));
+        if (title.isBlank()) {
+            title = result.url().strip();
+        }
         String excerpt = firstNonBlank(result.summary(), result.snippet(), result.content());
         return new Source(
                 truncate(title.strip(), MAX_TITLE_CHARS),
                 result.url().strip(),
-                excerpt == null ? "" : truncate(collapse(excerpt), MAX_EXCERPT_CHARS),
+                excerpt == null ? "" : truncate(sanitizeInjection(collapse(excerpt)), MAX_EXCERPT_CHARS),
                 result.siteName());
     }
 
@@ -259,11 +281,13 @@ public class QuestionGroundingService {
 
     private void writeCache(String key, List<ToolDtos.SearchResult> results) {
         int hours = properties.getQuestion().getSearchCacheHours();
-        if (hours <= 0 || results == null || results.isEmpty()) {
+        if (hours <= 0 || results == null) {
             return;
         }
         try {
-            redisTemplate.opsForValue().set(key, jsonCodec.write(results), Duration.ofHours(hours));
+            // 空结果也做短 TTL 负缓存，避免同一岗位反复消耗检索配额。
+            Duration ttl = results.isEmpty() ? Duration.ofHours(1) : Duration.ofHours(hours);
+            redisTemplate.opsForValue().set(key, jsonCodec.write(results), ttl);
         } catch (RuntimeException exception) {
             log.debug("出题检索缓存写入失败：reason={}", exception.getClass().getSimpleName());
         }
@@ -272,6 +296,22 @@ public class QuestionGroundingService {
     private static String collapse(String value) {
         // 搜索摘要常带 <em> 等高亮标签，直接进提示词会干扰模型。
         return value.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").strip();
+    }
+
+    /**
+     * 检索结果是外部不可信内容；出现明显的“忽略规则/扮演角色”句式直接丢弃该条摘要。
+     */
+    private static String sanitizeInjection(String value) {
+        if (value == null) {
+            return "";
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        for (String marker : INJECTION_MARKERS) {
+            if (lower.contains(marker)) {
+                return "";
+            }
+        }
+        return value;
     }
 
     private static String truncate(String value, int maxLength) {
@@ -336,8 +376,12 @@ public class QuestionGroundingService {
                         + "\n   " + source.url()
                         + (excerpt.isBlank() ? "" : "\n   " + excerpt)
                         + "\n";
-                if (builder.length() + block.length() > maxChars) {
-                    break;
+                int remaining = maxChars - builder.length();
+                if (block.length() > remaining) {
+                    if (remaining <= 40) {
+                        break;
+                    }
+                    block = block.substring(0, remaining - 2) + "…\n";
                 }
                 builder.append(block);
                 index++;

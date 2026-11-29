@@ -26,7 +26,7 @@ public class FeedbackGenerationListener {
         this.reportGenerationWorker = reportGenerationWorker;
     }
 
-    @Async("aiExecutor")
+    @Async("feedbackExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onSubmitted(AnswerSubmitted event) {
         try {
