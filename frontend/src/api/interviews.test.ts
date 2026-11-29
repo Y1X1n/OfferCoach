@@ -1,0 +1,73 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, clearAccessToken } from './client'
+import { getAnswerFeedback, getFeedbackStatus } from './interviews'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const fetchMock = vi.fn<typeof fetch>()
+
+beforeEach(() => {
+  clearAccessToken()
+  fetchMock.mockReset()
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('getFeedbackStatus', () => {
+  it.each(['SCORING', 'READY', 'FAILED', 'REJECTED'] as const)('透传 %s 状态', async (status) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status }))
+
+    await expect(getFeedbackStatus('146', '40001')).resolves.toBe(status)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      '/api/v1/interviews/146/answers/40001/feedback/status',
+    )
+  })
+
+  it('未知状态按 SCORING 处理，避免误报终态', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'UNKNOWN' }))
+
+    await expect(getFeedbackStatus('146', '40001')).resolves.toBe('SCORING')
+  })
+})
+
+describe('getAnswerFeedback', () => {
+  it('评分就绪时映射为 Feedback', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        feedbackId: '50001',
+        version: 1,
+        answerId: '40001',
+        overallScore: 7.5,
+        dimensions: { content: 8, structure: 7, depth: 7, fit: 7.5, language: 8 },
+        strengths: ['结构清晰'],
+        improvements: ['补充量化'],
+        evidence: [{ quote: '先把需求拆成三步', reason: '有步骤' }],
+      }),
+    )
+
+    const feedback = await getAnswerFeedback('146', '40001')
+
+    expect(feedback.overallScore).toBe(7.5)
+    expect(feedback.dimensions.content).toBe(8)
+    expect(feedback.evidence).toHaveLength(1)
+  })
+
+  it('仍向上抛出 404，供旧后端回退轮询识别', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ code: 'RESOURCE_NOT_FOUND', message: '资源不存在' }, 404),
+    )
+
+    const error = await getAnswerFeedback('146', '40001').catch((cause: unknown) => cause)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(404)
+  })
+})

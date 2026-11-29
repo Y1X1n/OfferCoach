@@ -14,6 +14,7 @@ import { ApiError, createRequestId, errorMessage } from '@/api/client'
 import * as interviewsApi from '@/api/interviews'
 import { useToast } from '@/composables/useToast'
 import { useInterviewSpeech } from '@/composables/useInterviewSpeech'
+import { lookupFeedback } from '@/utils/feedbackStatus'
 import {
   DRAFT_KEY_PREFIX,
   TIMER_DEADLINE_KEY_PREFIX,
@@ -383,7 +384,8 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
 
   /**
    * 反馈由后端异步生成；前端只轮询结果，不读取或渲染任何 token 流。
-   * 404 表示尚未生成，继续等待；其他错误立即终止。
+   * 先查 status（200 + SCORING/READY/FAILED/REJECTED），READY 后再取反馈；
+   * 老后端没有 status 端点时回退到直接轮询反馈（404 表示未生成）。
    */
   async function waitForFeedback(questionId: string, answerId: string): Promise<void> {
     const generation = ++feedbackWaitGeneration
@@ -392,17 +394,40 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       streamText.value = ''
       streamError.value = ''
     }
+    let legacyPolling = false
     const deadline = Date.now() + FEEDBACK_TIMEOUT_MS
     while (Date.now() < deadline) {
       if (generation !== feedbackWaitGeneration) return
       try {
-        const feedback = await interviewsApi.getAnswerFeedback(sessionKey(), answerId)
+        if (legacyPolling) {
+          const feedback = await interviewsApi.getAnswerFeedback(sessionKey(), answerId)
+          if (generation !== feedbackWaitGeneration) return
+          applyFeedback(questionId, feedback)
+          return
+        }
+        const result = await lookupFeedback(
+          () => interviewsApi.getFeedbackStatus(sessionKey(), answerId),
+          () => interviewsApi.getAnswerFeedback(sessionKey(), answerId),
+        )
         if (generation !== feedbackWaitGeneration) return
-        applyFeedback(questionId, feedback)
-        return
+        if (result.status === 'READY') {
+          applyFeedback(questionId, result.feedback)
+          return
+        }
+        if (result.status !== 'SCORING') {
+          if (currentQuestionId.value === questionId) {
+            streamState.value = 'error'
+            streamError.value = result.message
+          }
+          return
+        }
       } catch (cause) {
         if (generation !== feedbackWaitGeneration) return
-        if (!(cause instanceof ApiError) || cause.status !== 404) {
+        if (cause instanceof ApiError && cause.status === 404) {
+          // 新前端 + 旧后端：status 端点不存在，退回旧反馈轮询；
+          // 旧反馈端点 404 表示尚未生成，继续等待。
+          legacyPolling = true
+        } else {
           if (currentQuestionId.value === questionId) {
             streamState.value = 'error'
             streamError.value = errorMessage(cause, '评分结果加载失败，请重试')

@@ -261,10 +261,11 @@ public class FeedbackService {
         return new Prepared(saved, question, answer, session);
     }
 
-    public AnswerFeedback latest(long userId, long sessionId, long answerId) {
-        return feedbackRepository
-                .findLatestByAnswer(userId, answerId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("answerId", answerId)));
+    /**
+     * 查询最新反馈；异步评分尚未落库时返回空，由接口层表达“仍在生成”。
+     */
+    public Optional<AnswerFeedback> findLatest(long userId, long answerId) {
+        return feedbackRepository.findLatestByAnswer(userId, answerId);
     }
 
     public String narrative(Prepared prepared) {

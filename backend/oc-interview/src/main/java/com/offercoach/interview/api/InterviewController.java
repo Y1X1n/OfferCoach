@@ -9,6 +9,7 @@ import com.offercoach.interview.api.dto.interview.AnswerSubmitRequest;
 import com.offercoach.interview.api.dto.interview.AnswerSubmitResponse;
 import com.offercoach.interview.api.dto.interview.CreateSessionRequest;
 import com.offercoach.interview.api.dto.interview.FeedbackResponse;
+import com.offercoach.interview.api.dto.interview.FeedbackStatusResponse;
 import com.offercoach.interview.api.dto.interview.QuestionItemResponse;
 import com.offercoach.interview.api.dto.interview.QuestionsResponse;
 import com.offercoach.interview.api.dto.interview.SessionCreatedResponse;
@@ -21,6 +22,7 @@ import com.offercoach.interview.session.application.AnswerService;
 import com.offercoach.interview.session.application.InterviewSessionService;
 import com.offercoach.interview.session.application.QuestionSpeechService;
 import com.offercoach.interview.session.application.VoiceAnswerService;
+import com.offercoach.interview.session.domain.InterviewAnswer;
 import com.offercoach.interview.session.domain.SessionConfig;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -258,7 +260,34 @@ public class InterviewController {
         long sessionId = parseId(id, "id");
         long answerIdValue = parseId(answerId, "answerId");
         answerService.loadOwned(userId, sessionId, answerIdValue);
-        return toFeedback(feedbackService.latest(userId, sessionId, answerIdValue));
+        return feedbackService
+                .findLatest(userId, answerIdValue)
+                .map(InterviewController::toFeedback)
+                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("answerId", answerIdValue)));
+    }
+
+    /**
+     * 评分状态查询：新客户端先看状态，READY 后再取 /feedback，避免用 404 表达“生成中”。
+     * 旧客户端可继续直接轮询 /feedback（未生成时仍返回 404），契约不变。
+     */
+    @GetMapping("/{id}/answers/{answerId}/feedback/status")
+    public FeedbackStatusResponse feedbackStatus(@PathVariable("id") String id, @PathVariable String answerId) {
+        long userId = currentUser.userId();
+        long sessionId = parseId(id, "id");
+        long answerIdValue = parseId(answerId, "answerId");
+        InterviewAnswer answer = answerService.loadOwned(userId, sessionId, answerIdValue);
+        // REJECTED 是审核结论，优先于任何迟到的评分结果。
+        if ("REJECTED".equals(answer.status())) {
+            return new FeedbackStatusResponse("REJECTED");
+        }
+        if (feedbackService.findLatest(userId, answerIdValue).isPresent()) {
+            return new FeedbackStatusResponse("READY");
+        }
+        return new FeedbackStatusResponse(
+                switch (answer.status()) {
+                    case "FAILED" -> "FAILED";
+                    default -> "SCORING";
+                });
     }
 
     @PostMapping("/{id}/answers/{answerId}/feedback")

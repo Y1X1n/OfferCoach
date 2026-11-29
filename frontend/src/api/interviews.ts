@@ -18,6 +18,7 @@ import type {
   QuestionStatus,
 } from '@/types'
 import { request, requestBlob } from './client'
+import type { FeedbackStatus } from '@/utils/feedbackStatus'
 import { toPage } from './normalize'
 
 interface InterviewDto {
@@ -315,6 +316,21 @@ function mapFeedback(res: FeedbackDto, answerId: string): Feedback {
     model: res.model,
     degraded: res.degraded,
   }
+}
+
+/**
+ * 查询评分状态；新前端先看状态，READY 后再取 /feedback，避免用 404 表达“生成中”。
+ */
+export async function getFeedbackStatus(
+  interviewId: string,
+  answerId: string,
+): Promise<FeedbackStatus> {
+  const res = await request<{ status?: string }>(
+    `/interviews/${encodeURIComponent(interviewId)}/answers/${encodeURIComponent(answerId)}/feedback/status`,
+  )
+  return res?.status === 'READY' || res?.status === 'FAILED' || res?.status === 'REJECTED'
+    ? res.status
+    : 'SCORING'
 }
 
 export async function getAnswerFeedback(interviewId: string, answerId: string): Promise<Feedback> {

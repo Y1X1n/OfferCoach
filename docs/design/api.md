@@ -39,6 +39,7 @@
 | 回答 | `POST /interviews/{id}/answers` | USER | 提交文字回答 |
 | 回答 | `POST /interviews/{id}/answers/audio` | USER | 提交语音回答 |
 | 面试 | `GET /interviews/{id}/questions/{qid}/speech` | USER | 题目朗读音频 |
+| 反馈 | `GET /interviews/{id}/answers/{aid}/feedback/status` | USER | 评分状态（SCORING/READY/FAILED/REJECTED） |
 | 反馈 | `GET /interviews/{id}/answers/{aid}/feedback` | USER | 权威评分 |
 | 反馈 | `GET /ai/feedback/stream` | USER + streamToken | 评分 SSE |
 | 面试 | `POST /interviews/{id}/finish` | USER | 结束并触发报告 |
@@ -650,7 +651,7 @@ data: {"ts":"2026-11-07T09:40:10Z"}
 }
 ```
 
-- 服务端在事务提交后异步生成反馈；前端应轮询 `GET /interviews/{id}/answers/{answerId}/feedback`（404 表示尚未生成），完成后一次性展示，不依赖 SSE token 流。
+- 服务端在事务提交后异步生成反馈；前端推荐先轮询 `GET /interviews/{id}/answers/{answerId}/feedback/status`（`200` + `{"status":"SCORING"}` 表示生成中），`READY` 后再取 `GET .../feedback`；旧客户端也可继续直接轮询反馈（`404` 表示尚未生成）。
 - 兼容字段 `stream` 仅在显式开启 `oc.ai.sse-enabled` 时可用，默认关闭。
 
 错误：
@@ -662,7 +663,8 @@ data: {"ts":"2026-11-07T09:40:10Z"}
 ### 6.5 查询回答与反馈
 
 - `GET /interviews/{id}/answers/{answerId}` → 回答原文、时长、状态。
-- `GET /interviews/{id}/answers/{answerId}/feedback` → 权威评分结果（FREE 套餐 `rewrittenAnswer` 为 `null`）；异步生成期间返回 `404 RESOURCE_NOT_FOUND`，客户端可每 500–1000ms 轮询。
+- `GET /interviews/{id}/answers/{answerId}/feedback/status` → 评分状态（`SCORING` / `READY` / `FAILED` / `REJECTED`），始终 `200`；新客户端据此决定是否继续等待。
+- `GET /interviews/{id}/answers/{answerId}/feedback` → 权威评分结果（FREE 套餐 `rewrittenAnswer` 为 `null`）；异步生成期间返回 `404 RESOURCE_NOT_FOUND`，旧客户端可每 500–1000ms 轮询（新客户端应先用 status 端点）。
 - `POST /interviews/{id}/answers/{answerId}/feedback` → 主动触发并同步返回评分；用于轮询超时后的重试。幂等，不重复扣额度。
 
 ```json
