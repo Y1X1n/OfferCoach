@@ -74,7 +74,7 @@ public class FollowUpService {
     /**
      * 生成并落库追问。
      *
-     * <p>模型调用（最长 60s）刻意放在事务外：先做只读校验与生成，再在短事务里写入，
+     * <p>模型调用（最长 AI_TIMEOUT，默认 60s，推理模型建议 120s）刻意放在事务外：先做只读校验与生成，再在短事务里写入，
      * 避免长事务占用 Hikari 连接；写入前的上限与 seq 仍以事务内查询结果为准。</p>
      */
     public FollowUpQuestion add(long userId, long sessionId, long questionId) {

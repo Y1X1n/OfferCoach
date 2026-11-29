@@ -136,6 +136,8 @@ oc:
     # 单次调用最大输出 tokens。推理模型会把 reasoning 计入输出预算：默认 1800 会让
     # 结构化 JSON 被截断、评分静默降级为规则文案；这类模型请调到 8192。
     max-tokens: ${OC_AI_MAX_TOKENS:1800}
+    # 管理端「测试连接」超时：探活要等一次完整小请求，推理模型需留足 reasoning 时间。
+    probe-timeout: ${OC_AI_PROBE_TIMEOUT:90s}
     # 管理端保存 API Key 的 AES-GCM 根密钥；未配置时只允许改 URL/模型。
     secret: ${OC_AI_SECRET:}
     # 生产默认禁止 AI 网关指向内网/本机，避免 SSRF；仅可信部署可显式开启。

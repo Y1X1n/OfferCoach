@@ -332,7 +332,7 @@ BACKUP_DIR=/var/backups/offercoach ./scripts/backup.sh
 | 题库 | `/opt/offercoach/data/qbank/questions.jsonl`（22,409 条，仅 MIT 来源：mianstack / agent-interview / ai-agent-interview-240）；非宽松许可来源已在 V9 迁移与导入器中排除 |
 | 演示账号 | 生产演示账号由种子脚本/服务器环境维护，凭据不写入文档；本地开发默认演示账号见 `oc.demo.*` |
 | 注册 | `REGISTER_INVITE_ENABLED=false`；注册开关、算术验证码、单 IP/单设备日限与邀请奖励由 `platform_settings` 控制，管理端「平台策略」在线调节 |
-| AI | 当前 `AI_ENABLED=false`，简历/JD/出题/评分/报告使用确定性启发式降级；管理端「AI 配置」可在线切换 URL/Key/模型（保存即时失效缓存、约 30s 生效）；Key 以 AES-GCM 密文存库，根密钥 `OC_AI_SECRET` 存服务器 600 文件；管理端已发布 Prompt 版本会被运行时读取（60s 缓存）；SSE 默认关闭，前端轮询反馈。推理模型（reasoning 计入输出预算）需把 `OC_AI_MAX_TOKENS` 调到 8192、`AI_TIMEOUT` 调到 120s，否则结构化 JSON 被截断、评分静默降级；探活接口已改为正文非空校验 |
+| AI | 当前 `AI_ENABLED=false`，简历/JD/出题/评分/报告使用确定性启发式降级；管理端「AI 配置」可在线切换 URL/Key/模型（保存即时失效缓存、约 30s 生效）；Key 以 AES-GCM 密文存库，根密钥 `OC_AI_SECRET` 存服务器 600 文件；管理端已发布 Prompt 版本会被运行时读取（60s 缓存）；SSE 默认关闭，前端轮询反馈。推理模型（reasoning 计入输出预算）需把 `OC_AI_MAX_TOKENS` 调到 8192、`AI_TIMEOUT` 调到 120s（前端同步等待为 AI_TIMEOUT+30s），否则结构化 JSON 被截断、评分静默降级；探活接口已改为正文非空校验，且使用不参与熔断的诊断名额 |
 | 管理端 | `https://<PUBLIC_DOMAIN>/admin`；管理员账号由 `OC_ADMIN_*` 引导创建，凭据保存在服务器 600 权限文件；支持角色调整、解锁、重置密码、额度调整 |
 | 备份 | `backup-before-invite-20261108.dump` 等；`/opt/offercoach/backups` 每日 03:15 全库 dump，保留 7 天；Qbank 与简历原文件在 `/opt/offercoach/data` |
 | 证书巡检 | `/opt/offercoach/cert-check.sh` 每周一 09:00 检查 30 天到期，写 `/var/log/offercoach-cert.log` 与 syslog |

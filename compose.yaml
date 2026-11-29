@@ -83,6 +83,7 @@ services:
       # 推理模型（把 reasoning 计入输出）需要更大输出预算，否则结构化 JSON 会被截断。
       AI_TIMEOUT: ${AI_TIMEOUT:-60s}
       OC_AI_MAX_TOKENS: ${OC_AI_MAX_TOKENS:-1800}
+      OC_AI_PROBE_TIMEOUT: ${OC_AI_PROBE_TIMEOUT:-90s}
       OC_AI_SECRET: ${OC_AI_SECRET:-}
       # 并发闸门与熔断：供应商变慢时只占少量请求线程，其余立即降级。
       AI_MAX_CONCURRENT_CALLS: ${AI_MAX_CONCURRENT_CALLS:-8}

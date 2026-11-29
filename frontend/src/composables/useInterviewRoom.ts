@@ -26,10 +26,10 @@ export type StreamState = 'idle' | 'connecting' | 'streaming' | 'done' | 'error'
 
 const DRAFT_DEBOUNCE_MS = 3000
 const FEEDBACK_POLL_MS = 700
-// 推理模型单题评分实测约 40s（reasoning 计入输出预算）；20s 会在反馈即将落库前误报超时。
-const FEEDBACK_TIMEOUT_MS = 120_000
-// 「重新评分」是同步 POST，等的是完整模型调用，不能沿用普通 JSON 请求的 30s 默认超时。
-const FEEDBACK_REGENERATE_TIMEOUT_MS = 150_000
+// 后端单次 AI 调用上限（AI_TIMEOUT）默认 60s、推理模型建议 120s；前端必须在后端
+// 超时并降级之后才放弃，否则会在反馈即将落库前误报超时。这里统一留 30s 余量。
+const AI_SYNC_TIMEOUT_MS = 150_000
+const FEEDBACK_TIMEOUT_MS = AI_SYNC_TIMEOUT_MS
 
 /**
  * 面试间领域逻辑：会话与题目加载、作答状态、单题计时、反馈轮询、草稿与状态机动作。
@@ -705,7 +705,11 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
     followUpLoading.value = true
     followUpError.value = ''
     try {
-      const followUp = await interviewsApi.requestFollowUp(sessionKey(), question.id)
+      const followUp = await interviewsApi.requestFollowUp(
+        sessionKey(),
+        question.id,
+        AI_SYNC_TIMEOUT_MS,
+      )
       questions.value.push({
         id: followUp.id,
         seq: followUp.seq,
@@ -841,7 +845,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       const feedback = await interviewsApi.generateAnswerFeedback(
         sessionKey(),
         answerId,
-        FEEDBACK_REGENERATE_TIMEOUT_MS,
+        AI_SYNC_TIMEOUT_MS,
       )
       applyFeedback(question.id, feedback)
     } catch (cause) {

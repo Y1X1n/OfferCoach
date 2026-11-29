@@ -194,13 +194,17 @@ export interface FollowUpQuestion {
   referencePoints: string[]
 }
 
+/**
+ * 追问由主模型同步生成；推理模型可达 40s+，不能沿用普通 JSON 请求的 30s 默认超时。
+ */
 export async function requestFollowUp(
   interviewId: string,
   questionId: string,
+  timeoutMs = 150_000,
 ): Promise<FollowUpQuestion> {
   return request<FollowUpQuestion>(
     `/interviews/${encodeURIComponent(interviewId)}/questions/${encodeURIComponent(questionId)}/follow-up`,
-    { method: 'POST' },
+    { method: 'POST', timeoutMs },
   )
 }
 

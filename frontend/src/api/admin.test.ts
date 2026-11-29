@@ -109,6 +109,7 @@ describe('AI 配置', () => {
   })
 
   it('映射测试连接结果', async () => {
+    const timeoutSpy = vi.spyOn(window, 'setTimeout')
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ ok: true, model: 'gpt-4o', latencyMs: '320', message: 'pong' }),
     )
@@ -121,6 +122,9 @@ describe('AI 配置', () => {
     })
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST')
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/admin/ai-config/test')
+    // 探活要等一次完整模型调用，不能沿用 30s 默认超时。
+    expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 120_000)
+    timeoutSpy.mockRestore()
   })
 })
 

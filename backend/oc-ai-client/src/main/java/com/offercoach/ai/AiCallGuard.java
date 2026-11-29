@@ -77,6 +77,29 @@ public class AiCallGuard {
         return new Permit();
     }
 
+    /**
+     * 申请一次“诊断”名额：不检查熔断、也不计入熔断。
+     *
+     * <p>管理端探活是排障动作，不是业务流量：熔断期间也要能测，失败也不能把生产 AI
+     * 再熔断一次——运维连点几次“测试连接”不该让全站降级。并发名额仍然共用，
+     * 避免诊断请求绕过整体上限。</p>
+     */
+    public Permit acquireNeutral() {
+        boolean acquired;
+        try {
+            acquired = queueWaitMillis <= 0
+                    ? permits.tryAcquire()
+                    : permits.tryAcquire(queueWaitMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AiUnavailableException("AI 调用等待名额被中断", exception);
+        }
+        if (!acquired) {
+            throw new AiUnavailableException("AI 并发已满（上限 " + maxConcurrentCalls + "），降级处理");
+        }
+        return new Permit(true);
+    }
+
     public boolean isOpen() {
         long until = openUntilNanos;
         return until != 0L && System.nanoTime() - until < 0;
@@ -114,11 +137,18 @@ public class AiCallGuard {
      */
     public final class Permit implements AutoCloseable {
 
+        private final boolean neutral;
         private boolean success;
         private boolean failure;
         private boolean closed;
 
-        private Permit() {}
+        private Permit() {
+            this(false);
+        }
+
+        private Permit(boolean neutral) {
+            this.neutral = neutral;
+        }
 
         public void success() {
             this.success = true;
@@ -135,6 +165,10 @@ public class AiCallGuard {
             }
             closed = true;
             permits.release();
+            if (neutral) {
+                // 诊断调用只归还名额，既不清零也不累加失败计数。
+                return;
+            }
             if (failure) {
                 onFailure();
             } else if (success) {

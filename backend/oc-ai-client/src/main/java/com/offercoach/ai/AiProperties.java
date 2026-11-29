@@ -27,6 +27,14 @@ public class AiProperties {
 
     private int maxTokens = 1800;
 
+    /**
+     * 管理端连通性探测的超时；默认 90s。
+     *
+     * <p>不能沿用 {@link #timeout}：探测要发一次完整的小请求，推理模型光生成 reasoning
+     * 就可能超过 60s，15s 的旧值在 2048 输出预算下必然超时并误报“AI 不可用”。</p>
+     */
+    private Duration probeTimeout = Duration.ofSeconds(90);
+
     private double temperature = 0.3;
 
     /**

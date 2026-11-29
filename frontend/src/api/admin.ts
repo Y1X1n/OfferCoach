@@ -475,7 +475,11 @@ export async function updateAiConfig(payload: AdminAiConfigPayload): Promise<voi
 }
 
 export async function testAiConfig(): Promise<AdminAiTestResult> {
-  const raw = await request<unknown>('/admin/ai-config/test', { method: 'POST' })
+  // 探活要等一次完整模型调用（推理模型可达 40s+），不能用默认 30s。
+  const raw = await request<unknown>('/admin/ai-config/test', {
+    method: 'POST',
+    timeoutMs: 120_000,
+  })
   const dto = asRecord(raw)
   return {
     ok: asBoolean(dto.ok ?? dto.success, false),

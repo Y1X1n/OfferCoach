@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, clearAccessToken } from './client'
-import { generateAnswerFeedback, getAnswerFeedback, getFeedbackStatus } from './interviews'
+import {
+  generateAnswerFeedback,
+  getAnswerFeedback,
+  getFeedbackStatus,
+  requestFollowUp,
+} from './interviews'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -91,6 +96,28 @@ describe('generateAnswerFeedback', () => {
 
     expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 150_000)
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST')
+    timeoutSpy.mockRestore()
+  })
+})
+
+describe('requestFollowUp', () => {
+  it('追问同样放宽超时，避免主模型 30s 被中断', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        id: '90001',
+        seq: 4,
+        text: '再具体说说你如何确认决策链？',
+        dimension: 'PROJECT',
+        difficulty: 'MEDIUM',
+        referencePoints: ['决策链'],
+      }),
+    )
+    const timeoutSpy = vi.spyOn(window, 'setTimeout')
+
+    await requestFollowUp('146', '248', 150_000)
+
+    expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 150_000)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/interviews/146/questions/248/follow-up')
     timeoutSpy.mockRestore()
   })
 })

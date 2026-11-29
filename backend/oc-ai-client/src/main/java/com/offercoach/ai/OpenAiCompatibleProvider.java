@@ -30,7 +30,11 @@ public class OpenAiCompatibleProvider implements AiProvider {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleProvider.class);
     private static final String PROVIDER = "openai-compatible";
-    private static final int PROBE_MAX_TOKENS = 2048;
+    /** 探活至少要这么多预算，才能穿过推理模型的 reasoning 拿到正文。 */
+    private static final int PROBE_MIN_TOKENS = 2048;
+    /** 探活预算上限：跟随配置但不让 32k 预算把一次诊断拖到几分钟。 */
+    private static final int PROBE_MAX_TOKENS_CAP = 8192;
+
     private static final double PROBE_TEMPERATURE = 0.0;
 
     private final AiRuntimeConfigService runtimeConfig;
@@ -153,15 +157,20 @@ public class OpenAiCompatibleProvider implements AiProvider {
     }
 
     /**
-     * 管理端连通性探测：使用当前运行时配置发一次极小请求，超时由调用方控制。
+     * 管理端连通性探测：用当前运行时配置发一次完整小请求。
+     *
+     * <p>使用不参与熔断的诊断名额：探活失败不能让生产 AI 被熔断；输出预算跟随
+     * 配置的 max-tokens（推理模型只给 2048 测不出真实可用性），并留一个上限防止
+     * 运维把 32k 预算填进来后每次探活都跑很久。</p>
      */
     public AiResult probe(String systemPrompt, String userPrompt, Duration timeout) {
         AiRuntimeSettings settings = runtimeConfig.current();
         if (!usable(settings)) {
             throw new AiUnavailableException("AI 未启用或未配置");
         }
-        try (AiCallGuard.Permit permit = guard.acquire()) {
-            AiResult result = probeOnce(settings, systemPrompt, userPrompt, timeout, permit);
+        int maxTokens = Math.min(Math.max(settings.maxTokens(), PROBE_MIN_TOKENS), PROBE_MAX_TOKENS_CAP);
+        try (AiCallGuard.Permit permit = guard.acquireNeutral()) {
+            AiResult result = probeOnce(settings, systemPrompt, userPrompt, timeout, maxTokens, permit);
             permit.success();
             return result;
         }
@@ -172,20 +181,13 @@ public class OpenAiCompatibleProvider implements AiProvider {
             String systemPrompt,
             String userPrompt,
             Duration timeout,
+            int maxTokens,
             AiCallGuard.Permit permit) {
         String model = settings.model();
         long startedAt = System.nanoTime();
         try {
             HttpResponse<String> response = httpClient.send(
-                    request(
-                            settings,
-                            model,
-                            systemPrompt,
-                            userPrompt,
-                            false,
-                            PROBE_MAX_TOKENS,
-                            PROBE_TEMPERATURE,
-                            timeout),
+                    request(settings, model, systemPrompt, userPrompt, false, maxTokens, PROBE_TEMPERATURE, timeout),
                     HttpResponse.BodyHandlers.ofString());
             requireSuccess(response.statusCode(), response.body(), permit);
             JsonNode root = objectMapper.readTree(response.body());
@@ -251,8 +253,10 @@ public class OpenAiCompatibleProvider implements AiProvider {
      * <p>推理模型会把输出预算先花在 reasoning 上：预算偏小时 {@code content} 为空、
      * {@code finish_reason=length}。此时上游是 200，但业务拿不到任何可用结果。
      * 探测端点若把这种情况当成功，运维会以为配置可用，实际评分全在降级；
-     * 业务调用若当成功，就会落一条空反馈。空正文按上游失败计入熔断，
-     * 避免用错误配置把每次请求都拖到超时。</p>
+     * 业务调用若当成功，就会落一条空反馈。</p>
+     *
+     * <p>只有“预算不足”或原因不明才计入熔断：{@code content_filter} / 拒答属于本次请求
+     * 内容问题，连续提交敏感内容不该把全站 AI 熔断 30 秒。</p>
      */
     static String requireContent(JsonNode root, AiCallGuard.Permit permit) {
         String text =
@@ -261,6 +265,10 @@ public class OpenAiCompatibleProvider implements AiProvider {
             return text;
         }
         String finishReason = root.path("choices").path(0).path("finish_reason").asText("");
+        boolean upstreamFault = finishReason.isBlank() || "length".equals(finishReason) || "error".equals(finishReason);
+        if (upstreamFault) {
+            permit.failure();
+        }
         int reasoningChars = root.path("choices")
                 .path(0)
                 .path("message")
@@ -268,11 +276,9 @@ public class OpenAiCompatibleProvider implements AiProvider {
                 .asText("")
                 .length();
         String hint = reasoningChars > 0 ? "，推理过程已占用输出预算" : "";
-        permit.failure();
-        throw new AiUnavailableException("模型返回正文为空（finish_reason="
-                + (finishReason.isBlank() ? "unknown" : finishReason)
-                + hint
-                + "），请调大 max-tokens 后重试");
+        String advice = upstreamFault ? "，请调大 max-tokens 后重试" : "，本次内容未通过模型过滤";
+        throw new AiUnavailableException(
+                "模型返回正文为空（finish_reason=" + (finishReason.isBlank() ? "unknown" : finishReason) + hint + advice);
     }
 
     private HttpRequest request(

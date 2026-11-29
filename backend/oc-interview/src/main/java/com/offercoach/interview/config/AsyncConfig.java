@@ -38,7 +38,7 @@ public class AsyncConfig {
     }
 
     /**
-     * 反馈评分：每题一次主模型调用（最长 60s），单独成池，避免把出题/简历解析挤到队列里。
+     * 反馈评分：每题一次主模型调用（最长 AI_TIMEOUT，默认 60s，推理模型建议 120s），单独成池，避免把出题/简历解析挤到队列里。
      */
     @Bean(name = "feedbackExecutor")
     public Executor feedbackExecutor() {

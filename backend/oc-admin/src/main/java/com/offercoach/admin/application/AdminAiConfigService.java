@@ -1,6 +1,7 @@
 package com.offercoach.admin.application;
 
 import com.offercoach.admin.audit.AuditLogger;
+import com.offercoach.ai.AiProperties;
 import com.offercoach.ai.AiProvider;
 import com.offercoach.ai.AiRuntimeConfigService;
 import com.offercoach.ai.AiRuntimeConfigService.AiRuntimeSnapshot;
@@ -23,19 +24,25 @@ public class AdminAiConfigService {
     private static final String ACTION_UPDATE = "AI_CONFIG_UPDATE";
     private static final String TARGET_TYPE = "AI_RUNTIME_CONFIG";
     private static final String TARGET_ID = "1";
-    private static final Duration TEST_TIMEOUT = Duration.ofSeconds(15);
     private static final String TEST_SYSTEM_PROMPT = "只回复 OK";
     private static final String TEST_USER_PROMPT = "ping";
 
     private final AiRuntimeConfigService configService;
     private final OpenAiCompatibleProvider provider;
     private final AuditLogger auditLogger;
+    private final Duration testTimeout;
 
     public AdminAiConfigService(
-            AiRuntimeConfigService configService, OpenAiCompatibleProvider provider, AuditLogger auditLogger) {
+            AiRuntimeConfigService configService,
+            OpenAiCompatibleProvider provider,
+            AuditLogger auditLogger,
+            AiProperties aiProperties) {
         this.configService = configService;
         this.provider = provider;
         this.auditLogger = auditLogger;
+        // 探活要等一次完整模型调用：推理模型光 reasoning 就可能超过 60s，
+        // 旧的 15s 在 2048 输出预算下必然超时并误报不可用。
+        this.testTimeout = aiProperties.getProbeTimeout();
     }
 
     public AiRuntimeSnapshot snapshot() {
@@ -63,7 +70,7 @@ public class AdminAiConfigService {
      */
     public AiProvider.AiResult test() {
         try {
-            return provider.probe(TEST_SYSTEM_PROMPT, TEST_USER_PROMPT, TEST_TIMEOUT);
+            return provider.probe(TEST_SYSTEM_PROMPT, TEST_USER_PROMPT, testTimeout);
         } catch (AiUnavailableException exception) {
             String reason = exception.getMessage() == null ? "AI 服务暂不可用" : exception.getMessage();
             throw new BizException(ErrorCode.AI_UNAVAILABLE, Map.of("reason", reason));
