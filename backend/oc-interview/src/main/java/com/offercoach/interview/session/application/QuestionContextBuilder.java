@@ -26,22 +26,33 @@ public class QuestionContextBuilder {
     public QuestionContext build(Resume resume, JobDescription jd) {
         Map<String, Object> resumeStructured = parse(resume.structuredJson());
         Map<String, Object> jdStructured = parse(jd.structuredJson());
-        Set<String> keywords = new LinkedHashSet<>();
-        keywords.addAll(strings(jdStructured.get("mustHave")));
-        keywords.addAll(strings(jdStructured.get("techStack")));
-        keywords.addAll(strings(jdStructured.get("niceToHave")));
-        keywords.addAll(strings(jdStructured.get("keywords")));
+        Set<String> jdKeywords = new LinkedHashSet<>();
+        jdKeywords.addAll(strings(jdStructured.get("mustHave")));
+        jdKeywords.addAll(strings(jdStructured.get("techStack")));
+        jdKeywords.addAll(strings(jdStructured.get("niceToHave")));
+        jdKeywords.addAll(strings(jdStructured.get("keywords")));
+        Set<String> keywords = new LinkedHashSet<>(jdKeywords);
         List<String> resumeSkills = skillNames(resumeStructured);
         keywords.addAll(resumeSkills);
         List<String> projects = projectNames(resumeStructured);
         String title = jd.title() == null ? stringOrNull(jdStructured.get("title")) : jd.title();
         String jobFamily = JobFamilyClassifier.normalize(stringOrNull(jdStructured.get("jobFamily")));
-        if (JobFamilyClassifier.DEFAULT_FAMILY.equals(jobFamily)) {
+        if (JobFamilyClassifier.isNonTechnicalTitle(title)) {
+            // 模型偶尔把「注册护士」标成数据/AI 岗；标题已经明确是非技术岗时以标题为准。
+            jobFamily = JobFamilyClassifier.DEFAULT_FAMILY;
+        } else if (JobFamilyClassifier.DEFAULT_FAMILY.equals(jobFamily)) {
             String inferenceText =
                     String.join(" ", keywords) + " " + (resume.summary() == null ? "" : resume.summary());
             jobFamily = JobFamilyClassifier.infer(title, inferenceText);
         }
-        return new QuestionContext(jobFamily, List.copyOf(keywords), resumeSkills, projects, resume.summary(), title);
+        return new QuestionContext(
+                jobFamily,
+                List.copyOf(keywords),
+                resumeSkills,
+                projects,
+                resume.summary(),
+                title,
+                List.copyOf(jdKeywords));
     }
 
     private Map<String, Object> parse(String json) {
@@ -108,5 +119,17 @@ public class QuestionContextBuilder {
             List<String> skills,
             List<String> projects,
             String resumeSummary,
-            String jdTitle) {}
+            String jdTitle,
+            List<String> jdKeywords) {
+
+        /** 技术岗使用题库；非技术岗跳过题库，改走联网检索。 */
+        public boolean technical() {
+            return JobFamilyClassifier.isTechnical(jobFamily);
+        }
+
+        /** 仅 JD 侧关键词；联网检索只用这份，确保简历内容不出本机。 */
+        public List<String> searchableKeywords() {
+            return jdKeywords == null ? List.of() : jdKeywords;
+        }
+    }
 }

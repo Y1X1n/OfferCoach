@@ -4,6 +4,7 @@ import com.offercoach.ai.AiProvider;
 import com.offercoach.ai.AiScene;
 import com.offercoach.interview.ai.AiCallLogger;
 import com.offercoach.interview.ai.AiGateway;
+import com.offercoach.interview.qbank.JobFamilyClassifier;
 import com.offercoach.interview.support.JsonCodec;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +30,11 @@ public class JdStructurer {
             字段必须来自原文，禁止编造；加分项不得放进 mustHave。
             JSON 结构：
             {"title":string|null,"company":string|null,"seniority":"INTERN|JUNIOR|MID|SENIOR",
+            "jobFamily":"后端|前端|AI-Agent|数据|算法|测试|系统设计|通用",
             "responsibilities":[string],"mustHave":[string],"niceToHave":[string],
             "techStack":[string],"keywords":[string],"confidence":number}
+            jobFamily 按岗位性质判断：非技术岗（销售、护理、财务、教师等）填「通用」，
+            不确定时也填「通用」，不要硬套技术岗位族。
             技能名统一写法：Spring Boot、Spring Cloud、Kubernetes（不要写 K8s）、PostgreSQL 等。
             """;
 
@@ -85,6 +89,8 @@ public class JdStructurer {
         }
         structured.put("title", asString(structured.get("title")));
         structured.put("company", asString(structured.get("company")));
+        // 未知或缺失统一回退「通用」；后续出题会把「通用」当作非技术岗，跳过 IT 题库并改走联网检索。
+        structured.put("jobFamily", JobFamilyClassifier.normalize(asString(structured.get("jobFamily"))));
         String seniority = asString(structured.get("seniority"));
         structured.put("seniority", seniority == null ? "MID" : seniority.toUpperCase());
         double confidence = asDouble(structured.get("confidence"), 0.5);

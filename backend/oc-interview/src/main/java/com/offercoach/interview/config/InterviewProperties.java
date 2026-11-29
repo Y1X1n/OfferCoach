@@ -27,11 +27,37 @@ public class InterviewProperties {
     /** JD 场景配置。 */
     private final Jd jd = new Jd();
 
+    /** 出题配置。 */
+    private final Question question = new Question();
+
     @Getter
     @Setter
     public static class Jd {
 
         /** 每用户每日 AI 调用上限（结构化与匹配共用，0 表示不限）。 */
         private int aiDailyLimit = 20;
+    }
+
+    @Getter
+    @Setter
+    public static class Question {
+
+        /**
+         * 非技术岗出题是否联网检索。关闭后只依据 JD 与简历生成，并明确标记未检索，
+         * 便于在不允许外发的部署里快速停用。
+         */
+        private boolean searchGroundingEnabled = true;
+
+        /** 每场面试最多发起的检索词数量。 */
+        private int searchMaxQueries = 2;
+
+        /** 每个检索词取回的结果数。 */
+        private int searchResultsPerQuery = 6;
+
+        /** 注入提示词的检索资料总字数上限。 */
+        private int searchMaxEvidenceChars = 3600;
+
+        /** 检索结果缓存小时数，0 表示不缓存。 */
+        private int searchCacheHours = 24;
     }
 }

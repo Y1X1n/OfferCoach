@@ -35,4 +35,55 @@ class JobFamilyClassifierTest {
         assertThat(JobFamilyClassifier.normalize("未知岗位")).isEqualTo("通用");
         assertThat(JobFamilyClassifier.normalize(null)).isEqualTo("通用");
     }
+
+    @Test
+    void doesNotMatchTechKeywordsInsideOtherWords() {
+        assertThat(JobFamilyClassifier.infer("Email Marketing Specialist", "负责 email 营销与 training 计划"))
+                .isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("Go-to-Market Manager", "制定 go-to-market 策略"))
+                .isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("Sales Agent", "负责客户开发与续约")).isEqualTo("通用");
+    }
+
+    @Test
+    void keepsNonTechnicalTitlesOutOfTechnicalFamilies() {
+        assertThat(JobFamilyClassifier.infer("AI 产品经理", "负责大模型 Agent 与 RAG 产品规划"))
+                .isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("注册护士", "负责临床护理、静脉穿刺与患者沟通")).isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("销售代表", "熟悉 Java 与 CRM 系统")).isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("会计", "负责报表与税务申报")).isEqualTo("通用");
+    }
+
+    @Test
+    void bodySignalsNeedMoreThanOneKeyword() {
+        assertThat(JobFamilyClassifier.infer("客户经理", "偶尔使用 Excel 报表")).isEqualTo("通用");
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 Redis")).isEqualTo("通用");
+    }
+
+    @Test
+    void recognisesNewEngineeringRoleAliases() {
+        assertThat(JobFamilyClassifier.infer("运维工程师", "负责 Linux 与 Kubernetes 集群"))
+                .isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("DevOps Engineer", "CI/CD, docker, kubernetes"))
+                .isEqualTo("后端");
+        assertThat(JobFamilyClassifier.normalize("运维")).isEqualTo("后端");
+    }
+
+    @Test
+    void distinguishesTechnicalFamily() {
+        assertThat(JobFamilyClassifier.isTechnical("后端")).isTrue();
+        assertThat(JobFamilyClassifier.isTechnical("AI-Agent")).isTrue();
+        assertThat(JobFamilyClassifier.isTechnical("通用")).isFalse();
+        assertThat(JobFamilyClassifier.isTechnical("护士")).isFalse();
+        assertThat(JobFamilyClassifier.isTechnical(null)).isFalse();
+    }
+
+    @Test
+    void detectsNonTechnicalTitles() {
+        assertThat(JobFamilyClassifier.isNonTechnicalTitle("注册护士")).isTrue();
+        assertThat(JobFamilyClassifier.isNonTechnicalTitle("AI 产品经理")).isTrue();
+        assertThat(JobFamilyClassifier.isNonTechnicalTitle("Sales Manager")).isTrue();
+        assertThat(JobFamilyClassifier.isNonTechnicalTitle("市场数据分析师")).isFalse();
+        assertThat(JobFamilyClassifier.isNonTechnicalTitle("后端工程师")).isFalse();
+    }
 }

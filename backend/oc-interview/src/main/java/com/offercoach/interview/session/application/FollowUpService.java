@@ -37,7 +37,8 @@ public class FollowUpService {
     private static final int MAX_ANSWER_CHARS = 1800;
     private static final String SYSTEM_PROMPT =
             """
-            你是资深技术面试官。根据候选人上一题的回答，生成 1 道追问，继续深挖具体细节。
+            你是资深面试官。根据候选人上一题的回答，生成 1 道追问，继续深挖具体细节。
+            按岗位类型追问：技术岗关注实现与取舍，非技术岗关注专业方法、业务判断与协作，不要强求技术细节。
             只输出一个 JSON 对象，不要输出解释或 Markdown。JSON 结构：
             {"text":string,"referencePoints":[string],"whyThisQuestion":string}
             referencePoints 为 3-4 个评分要点；追问必须具体、可回答，不能重复原题或编造简历信息。

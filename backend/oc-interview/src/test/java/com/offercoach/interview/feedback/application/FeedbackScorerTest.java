@@ -17,7 +17,8 @@ class FeedbackScorerTest {
                 List.of("个人职责", "量化结果", "方案取舍"),
                 List.of("Java", "Redis"),
                 true,
-                "PROJECT"));
+                "PROJECT",
+                true));
 
         assertThat(String.join(" ", result.strengths())).contains("个人职责");
         assertThat(String.join(" ", result.improvements())).contains("取舍");
@@ -34,7 +35,8 @@ class FeedbackScorerTest {
                 List.of("延迟双删", "主从延迟", "异常场景"),
                 List.of("Redis", "MySQL"),
                 false,
-                "DEPTH"));
+                "DEPTH",
+                true));
 
         assertThat(String.join(" ", result.strengths())).contains("机制");
         assertThat(String.join(" ", result.improvements())).doesNotContain("背景-任务");
@@ -47,6 +49,27 @@ class FeedbackScorerTest {
     }
 
     @Test
+    void nonTechnicalQuestionUsesProfessionalRubric() {
+        String answer = "先核对医嘱的完整性、患者身份和药物剂量，评估患者体重与用药禁忌，"
+                + "依据查对制度与药房双人核对药品名称、规格、有效期和给药途径；"
+                + "给药前再次核对腕带并让患者自述姓名，观察输液速度和局部反应，"
+                + "记录给药时间与不良反应，有疑问先停下操作向医生核实并交接。";
+        FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
+                answer,
+                "作为注册护士，你如何完成一次完整的用药核对？",
+                List.of("核对患者身份", "核对药物", "观察不良反应"),
+                List.of(),
+                false,
+                "DEPTH",
+                false));
+
+        assertThat(result.narrative()).contains("专业深度题");
+        assertThat(result.dimensions().get("depth").doubleValue()).isGreaterThanOrEqualTo(4.0);
+        assertThat(String.join(" ", result.improvements())).doesNotContain("并发", "缓存", "降级", "系统设计");
+        assertThat(result.evidence().getFirst().reason()).contains("专业题");
+    }
+
+    @Test
     void behaviorQuestionGivesConflictAndReflectionFeedback() {
         FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
                 "当时和产品在排期上有冲突，我组织了对齐会，列出风险和取舍，说服大家先上线核心流程。" + "最终按时交付，复盘后我们把需求评审提前了一周。",
@@ -54,7 +77,8 @@ class FeedbackScorerTest {
                 List.of("冲突处理", "推动", "复盘"),
                 List.of(),
                 true,
-                "BEHAVIOR"));
+                "BEHAVIOR",
+                true));
 
         assertThat(String.join(" ", result.strengths())).contains("冲突");
         assertThat(String.join(" ", result.improvements())).doesNotContain("技术取舍");
@@ -73,7 +97,8 @@ class FeedbackScorerTest {
                 List.of("动机", "匹配经历", "落地计划"),
                 List.of("Java", "支付", "高并发"),
                 true,
-                "FIT"));
+                "FIT",
+                true));
 
         assertThat(String.join(" ", result.strengths())).containsAnyOf("岗位要求", "选择这个岗位");
         assertThat(String.join(" ", result.improvements())).doesNotContain("补一段入职后的落地计划");
@@ -247,11 +272,17 @@ class FeedbackScorerTest {
     private static FeedbackScorer.Result raw(
             String answer, String question, List<String> references, List<String> jdKeywords, String dimension) {
         return FeedbackScorer.score(
-                new FeedbackScorer.Input(answer, question, references, jdKeywords, true, dimension));
+                new FeedbackScorer.Input(answer, question, references, jdKeywords, true, dimension, true));
     }
 
     private static FeedbackScorer.Result score(String dimension, String answer) {
         return FeedbackScorer.score(new FeedbackScorer.Input(
-                answer + "补充一些细节，让回答超过一百六十个字符，便于稳定触发长度加分与完整分析。" + answer, "题目", List.of(), List.of(), true, dimension));
+                answer + "补充一些细节，让回答超过一百六十个字符，便于稳定触发长度加分与完整分析。" + answer,
+                "题目",
+                List.of(),
+                List.of(),
+                true,
+                dimension,
+                true));
     }
 }

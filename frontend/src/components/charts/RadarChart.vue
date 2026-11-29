@@ -8,6 +8,18 @@ const center = computed(() => props.size / 2)
 const radius = computed(() => props.size * 0.3)
 const labelRadius = computed(() => radius.value + 26)
 
+/**
+ * 左右两侧标签是 4-5 个汉字，原 viewBox 只有 size 宽度，anchor=end/start 的标签会被裁掉。
+ * 给 viewBox 加水平留白，图表本身仍居中。
+ */
+const viewBox = computed(() => {
+  const horizontalPadding = Math.max(40, Math.round(props.size * 0.19))
+  const verticalPadding = 8
+  return `${-horizontalPadding} ${-verticalPadding} ${props.size + horizontalPadding * 2} ${
+    props.size + verticalPadding * 2
+  }`
+})
+
 function point(index: number, ratio: number): { x: number; y: number } {
   const count = Math.max(3, props.items.length)
   const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count
@@ -50,12 +62,7 @@ const labels = computed(() =>
 </script>
 
 <template>
-  <svg
-    :viewBox="`0 0 ${size} ${size}`"
-    class="h-auto w-full max-w-full"
-    role="img"
-    aria-label="五维能力雷达图"
-  >
+  <svg :viewBox="viewBox" class="h-auto w-full max-w-full" role="img" aria-label="五维能力雷达图">
     <g>
       <polygon
         v-for="level in levels"

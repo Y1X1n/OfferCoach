@@ -52,6 +52,10 @@ public final class FeedbackScorer {
     private static final List<String> PERFORMANCE_MARKERS = List.of("性能", "优化", "延迟", "并发", "吞吐", "慢查询", "压测");
     private static final List<String> DESIGN_MARKERS = List.of("设计", "架构", "方案", "选型", "拆分", "扩展性");
     private static final List<String> PRINCIPLE_MARKERS = List.of("原理", "为什么", "机制", "底层", "如何工作", "实现原理");
+    /** 非技术岗的专业深度信号：看评估、判断依据、流程规范、风险处置与复盘。 */
+    private static final List<String> PROFESSIONAL_DEPTH_MARKERS = List.of(
+            "评估", "判断", "依据", "流程", "规范", "制度", "核对", "风险", "观察", "处置", "抢救", "交接", "记录", "复盘", "宣教", "沟通", "分级", "安全",
+            "并发症", "感染", "跌倒", "医嘱", "患者", "客户", "方案", "优先级", "复盘");
     /** 题干无法抽出任何关键词时的哨兵值：表示「无法判断相关性」，不等同于跑题。 */
     private static final double UNKNOWN_RELEVANCE = -1.0;
     /** 中文高频虚词组合，作为题干关键词时没有区分度。 */
@@ -78,7 +82,7 @@ public final class FeedbackScorer {
         int numbers = count(NUMBER.matcher(text));
         int metrics = count(METRIC.matcher(text));
         int markers = countMarkers(lower);
-        Scenario scenario = scenarioOf(input.dimension());
+        Scenario scenario = scenarioOf(input.dimension(), input.technical());
         Focus focus = focusOf(scenario, lower);
         Analysis analysis = analyze(input, text, lower, sentences, skills, numbers, markers);
 
@@ -88,7 +92,7 @@ public final class FeedbackScorer {
 
         double content = contentScore(text, analysis, metrics, relevance, domainTerms);
         double structure = structureScore(text, analysis);
-        double depth = depthScore(text, analysis, metrics, domainTerms);
+        double depth = depthScore(text, analysis, metrics, domainTerms, scenario);
         double fit = fitScore(text, analysis, jdTotal, jdMatchedCount, metrics);
         fit = Math.min(fit, content + 1.0);
         double language = languageScore(text, analysis);
@@ -298,19 +302,22 @@ public final class FeedbackScorer {
         return candidate.length() <= 18 ? candidate : candidate.substring(0, 18) + "…";
     }
 
-    private static Scenario scenarioOf(String dimension) {
+    private static Scenario scenarioOf(String dimension, boolean technical) {
         if (dimension == null) {
-            return Scenario.TECHNICAL;
+            return technical ? Scenario.TECHNICAL : Scenario.PROFESSIONAL;
         }
         return switch (dimension.toUpperCase(Locale.ROOT)) {
             case "PROJECT" -> Scenario.PROJECT;
             case "BEHAVIOR" -> Scenario.BEHAVIOR;
             case "FIT" -> Scenario.FIT;
-            default -> Scenario.TECHNICAL;
+            default -> technical ? Scenario.TECHNICAL : Scenario.PROFESSIONAL;
         };
     }
 
     private static Focus focusOf(Scenario scenario, String lower) {
+        if (scenario == Scenario.PROFESSIONAL) {
+            return Focus.GENERAL;
+        }
         if (scenario == Scenario.TECHNICAL) {
             if (containsAny(lower, TROUBLESHOOT_MARKERS)) {
                 return Focus.TROUBLESHOOT;
@@ -408,7 +415,11 @@ public final class FeedbackScorer {
         return clamp(score);
     }
 
-    private static double depthScore(String text, Analysis analysis, int metrics, List<String> domainTerms) {
+    private static double depthScore(
+            String text, Analysis analysis, int metrics, List<String> domainTerms, Scenario scenario) {
+        if (scenario == Scenario.PROFESSIONAL) {
+            return professionalDepthScore(text, analysis, metrics);
+        }
         double score = 2.0;
         if (analysis.why()) {
             score += 1.2;
@@ -426,6 +437,29 @@ public final class FeedbackScorer {
         score += Math.min(1.4, metrics * 0.45);
         score += Math.min(1.2, domainTerms.size() * 0.2);
         score += Math.min(0.8, analysis.skills().size() * 0.15);
+        if (text.length() < 60) {
+            score -= 0.8;
+        }
+        return clamp(score);
+    }
+
+    /**
+     * 非技术岗的专业深度：不按技术名词计分，改看评估、判断依据、流程规范、风险处置与复盘。
+     */
+    private static double professionalDepthScore(String text, Analysis analysis, int metrics) {
+        double score = 2.0;
+        int markers = (int) PROFESSIONAL_DEPTH_MARKERS.stream()
+                .filter(analysis.lower()::contains)
+                .count();
+        score += Math.min(3.2, markers * 0.4);
+        score += Math.min(1.2, analysis.numbers() * 0.2);
+        score += Math.min(0.9, metrics * 0.3);
+        if (analysis.failure()) {
+            score += 0.3;
+        }
+        if (analysis.reflection()) {
+            score += 0.5;
+        }
         if (text.length() < 60) {
             score -= 0.8;
         }
@@ -633,7 +667,7 @@ public final class FeedbackScorer {
                 addIf(result, analysis.goal(), "先交代了业务背景与目标，听者能快速理解项目价值");
                 addIf(result, analysis.tradeoffs() > 0, "提到了关键方案的取舍，能看出你参与过决策而不是只执行");
                 addIf(result, analysis.reflection(), "有复盘意识，能说出后续改进方向");
-                addIf(result, !analysis.skills().isEmpty(), "项目里用到了 " + join(analysis.skills()) + "，技术栈与经历能对上");
+                addIf(result, !analysis.skills().isEmpty(), "项目里用到了 " + join(analysis.skills()) + "，技能与经历能对上");
                 addIf(result, analysis.action(), "能说清自己具体做了什么，不只是描述项目名称");
                 addIf(result, dimensions.get("structure").doubleValue() >= 7.0, "讲述顺序清楚，背景、动作和结果没有混在一起");
             }
@@ -646,6 +680,14 @@ public final class FeedbackScorer {
                 addIf(result, focus == Focus.TROUBLESHOOT && analysis.failure(), "能把故障现象和定位过程讲出来，排查思路有迹可循");
                 addIf(result, focus == Focus.PERFORMANCE && analysis.numbers() > 0, "给出了性能数据或量级，优化效果可比较");
                 addIf(result, dimensions.get("structure").doubleValue() >= 7.0, "回答有分层，结论和论证能分开");
+            }
+            case PROFESSIONAL -> {
+                addIf(result, containsAny(analysis.lower(), PROFESSIONAL_DEPTH_MARKERS), "能结合具体情境说明专业判断与处置流程，不是空泛表态");
+                addIf(result, analysis.action(), "说清了自己采取的具体措施，而不是只给结论");
+                addIf(result, analysis.result() || analysis.numbers() > 0, "交代了处置结果或效果，贡献更容易被验证");
+                addIf(result, analysis.reflection(), "有复盘，能说出后续改进方向");
+                addIf(result, analysis.firstPerson(), "个人职责清晰，面试官能判断你实际做了什么");
+                addIf(result, dimensions.get("structure").doubleValue() >= 7.0, "回答有分层，情境、判断和处置能分开");
             }
             case BEHAVIOR -> {
                 addIf(result, analysis.conflict(), "把冲突或分歧讲了出来，而不是只讲一团和气");
@@ -686,6 +728,14 @@ public final class FeedbackScorer {
                     result.add("围绕题目给出了自己的理解，没有明显跑题");
                 }
             }
+            case PROFESSIONAL -> {
+                result.add("回答能围绕岗位场景展开，下一步补判断依据与结果会更完整");
+                if (analysis.referenceTotal() > 0 && analysis.referenceCovered() == 0) {
+                    result.add("表达比较完整，具备进一步展开的基础，下一步先对齐题目要点");
+                } else {
+                    result.add("围绕题目给出了自己的理解，没有明显跑题");
+                }
+            }
             case BEHAVIOR -> {
                 result.add("能围绕行为问题给出真实经历，下一步把冲突和行动讲细");
                 result.add("态度坦诚，愿意讲自己的做法，而不是只给标准答案");
@@ -713,7 +763,7 @@ public final class FeedbackScorer {
         switch (scenario) {
             case PROJECT -> {
                 addIf(result, !analysis.firstPerson(), "用“我负责/我主导”明确个人边界；团队合作的部分也说清你具体做的那一段");
-                addIf(result, analysis.numbers() == 0 || !analysis.result(), "补一个结果指标：性能、成本、交付周期或覆盖规模");
+                addIf(result, analysis.numbers() == 0 || !analysis.result(), "补一个结果指标：效率、质量、成本或覆盖规模");
                 addIf(result, analysis.tradeoffs() == 0, "讲一个关键方案为什么这么选、当时放弃了什么，项目题最看重这类判断");
                 addIf(result, !analysis.failure() && !analysis.reflection(), "补一次失败或返工与复盘，比只讲成功更有说服力");
                 addIf(result, !analysis.goal(), "先用一两句话交代背景和目标，再进入做法");
@@ -728,6 +778,14 @@ public final class FeedbackScorer {
                 addIf(result, focus == Focus.TROUBLESHOOT, "按“现象-定位-根因-修复-预防”讲完整，尤其要说明如何防止复发");
                 addIf(result, focus == Focus.PERFORMANCE, "补压测基线、优化前后对比和瓶颈判断依据");
                 addIf(result, focus == Focus.DESIGN, "补充容量、一致性与可用性目标，并解释为什么没选其他方案");
+            }
+            case PROFESSIONAL -> {
+                addIf(result, !analysis.goal(), "先交代患者或业务情境、你的目标，再进入做法");
+                addIf(result, !analysis.action(), "补你具体做了什么：先评估什么、采取哪些措施、什么时候升级给上级或医生");
+                addIf(result, analysis.tradeoffs() == 0, "说明你如何判断风险与优先级，以及为什么选这个处置而不是另一个");
+                addIf(result, !analysis.result(), "补结果：患者或客户反馈、质量指标、不良事件变化");
+                addIf(result, !analysis.reflection(), "加一段复盘：如果重来，你会改哪一步");
+                addIf(result, analysis.structureMarkers() < 2, "按“情境-判断-处置-结果-复盘”组织回答，避免一条线讲到底");
             }
             case BEHAVIOR -> {
                 boolean asksConflict = containsAny(analysis.questionLower(), CONFLICT_MARKERS);
@@ -808,6 +866,10 @@ public final class FeedbackScorer {
                     analysis.why() && analysis.tradeoffs() > 0 && analysis.edge()
                             ? "要素已经比较完整，可以补一个方案不适用或失败场景，说明边界"
                             : "把结论背后的机制、取舍和边界补齐，技术深度题不能只答现象");
+            case PROFESSIONAL -> result.add(
+                    containsAny(analysis.lower(), PROFESSIONAL_DEPTH_MARKERS) && analysis.action() && analysis.result()
+                            ? "要素已经比较完整，可以再补一句风险判断或升级时机，突出专业判断"
+                            : "把情境、你的判断依据、处置措施和结果连起来，专业题不能只答流程名词");
             case BEHAVIOR -> result.add(behaviorFallback(analysis));
             case FIT -> result.add(
                     !analysis.jdMatched().isEmpty() && analysis.motivation() && analysis.plan() && analysis.result()
@@ -867,6 +929,12 @@ public final class FeedbackScorer {
                 score += number ? 2 : 0;
                 score += SkillDictionary.findSkills(sentence).isEmpty() ? 0 : 1;
             }
+            case PROFESSIONAL -> {
+                score += containsAny(lower, PROFESSIONAL_DEPTH_MARKERS) ? 3 : 0;
+                score += containsAny(lower, ACTION_MARKERS) ? 2 : 0;
+                score += containsAny(lower, RESULT_MARKERS) || number ? 2 : 0;
+                score += containsAny(lower, REFLECTION_MARKERS) ? 1 : 0;
+            }
             case BEHAVIOR -> {
                 score += containsAny(lower, CONFLICT_MARKERS) ? 3 : 0;
                 score += containsAny(lower, ACTION_MARKERS) ? 2 : 0;
@@ -925,6 +993,15 @@ public final class FeedbackScorer {
                 }
                 yield "这段给出了结论，建议继续补原理、取舍与边界";
             }
+            case PROFESSIONAL -> {
+                if (containsAny(lower, PROFESSIONAL_DEPTH_MARKERS)) {
+                    yield "结合具体情境说明了判断与处置，是这道专业题的核心得分点";
+                }
+                if (number || hasMetric(lower)) {
+                    yield "给出了可比较的结果或指标";
+                }
+                yield "这段给出了结论，建议继续补判断依据、处置措施与结果";
+            }
             case BEHAVIOR -> {
                 if (containsAny(lower, CONFLICT_MARKERS)) {
                     yield "把冲突与推动过程讲具体了，能看出你的处理方式";
@@ -959,6 +1036,7 @@ public final class FeedbackScorer {
         return switch (scenario) {
             case PROJECT -> "补充了项目规模或职责信息，可以继续展开结果";
             case TECHNICAL -> "补充了实现细节，可以继续补指标与边界";
+            case PROFESSIONAL -> "补充了处置细节，可以继续补判断依据与结果";
             case BEHAVIOR -> "补充了行动细节，可以继续补结果与复盘";
             case FIT -> "补充了经历信息，可以进一步对应到具体 JD 要求";
         };
@@ -968,6 +1046,7 @@ public final class FeedbackScorer {
         return switch (scenario) {
             case PROJECT -> "当前只有概括性描述，建议补一段“我做了什么、结果如何”的原话";
             case TECHNICAL -> "当前只有结论性表述，建议补一段解释原理或取舍的原话";
+            case PROFESSIONAL -> "当前只有概括性表述，建议补一段“当时怎么判断、做了什么、结果如何”的原话";
             case BEHAVIOR -> "当前缺少具体情境与行动细节，建议补一段完整事件描述";
             case FIT -> "当前缺少与岗位要求对应的经历，建议补一段可验证的匹配证据";
         };
@@ -1032,6 +1111,7 @@ public final class FeedbackScorer {
         return switch (scenario) {
             case PROJECT -> "项目经历题";
             case TECHNICAL -> "技术深度题";
+            case PROFESSIONAL -> "专业深度题";
             case BEHAVIOR -> "行为面试题";
             case FIT -> "岗位匹配题";
         };
@@ -1047,6 +1127,7 @@ public final class FeedbackScorer {
                 case PRINCIPLE -> "重点看底层机制与因果链，而不是背结论";
                 default -> "重点看原理、取舍与边界条件";
             };
+            case PROFESSIONAL -> "重点看情境判断、处置流程与结果，而不是背流程名词";
             case BEHAVIOR -> switch (focus) {
                 case COLLABORATION -> "重点看冲突处理、推动方式与最终影响";
                 case REFLECTION -> "重点看复盘深度与下一次的具体改变";
@@ -1061,6 +1142,7 @@ public final class FeedbackScorer {
         return switch (scenario) {
             case PROJECT -> "按 STAR 重写：S 项目背景与目标（1 句）→ T 你的职责与边界（1 句）→ A 关键动作与取舍（2-3 点）→ R 量化结果与复盘（1-2 句）。" + seed;
             case TECHNICAL -> "按“结论-原理-取舍-指标/边界”重写：先一句话给结论，再解释机制，接着对比至少一个替代方案并说明取舍，最后补指标或失效场景。";
+            case PROFESSIONAL -> "按“情境-判断-处置-结果-复盘”重写：先交代场景与目标，再说明你评估了什么、依据什么做判断，接着讲具体处置，最后补结果与复盘。";
             case BEHAVIOR -> "按 STAR + 复盘重写：S/T 情境与目标（1-2 句）→ A 你的具体行动与冲突处理（分点）→ R 结果与影响 → L 如果重来会怎么改。";
             case FIT -> "按“动机-匹配证据-落地计划”重写：先说明为什么选择这个岗位，再用 1-2 段经历对应 JD 要求，最后给出 30/60/90 天计划。";
         };
@@ -1135,6 +1217,7 @@ public final class FeedbackScorer {
     private enum Scenario {
         PROJECT,
         TECHNICAL,
+        PROFESSIONAL,
         BEHAVIOR,
         FIT
     }
@@ -1186,7 +1269,8 @@ public final class FeedbackScorer {
             List<String> referencePoints,
             List<String> jdKeywords,
             boolean proPlan,
-            String dimension) {}
+            String dimension,
+            boolean technical) {}
 
     public record Result(
             BigDecimal overallScore,

@@ -27,8 +27,9 @@ public class FeedbackStreamService {
     private static final Logger log = LoggerFactory.getLogger(FeedbackStreamService.class);
     private static final String SYSTEM_PROMPT =
             """
-            你是资深技术面试教练。请针对候选人的回答输出中文反馈，包含：整体评价、至少 2 条优点、
+            你是资深面试教练。请针对候选人的回答输出中文反馈，包含：整体评价、至少 2 条优点、
             至少 2 条改进建议、原文证据和一段 STAR 结构改写建议。不要输出 JSON，不要编造回答中不存在的内容。
+            按岗位类型评估：技术岗关注技术深度与工程取舍，非技术岗关注专业方法、业务判断与协作，不要假设技术背景。
             """;
 
     private final FeedbackService feedbackService;

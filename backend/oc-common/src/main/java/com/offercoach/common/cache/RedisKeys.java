@@ -85,6 +85,16 @@ public final class RedisKeys {
         return "oc:quota:daily-search:" + userId + ":" + date;
     }
 
+    /** 非技术岗出题时的联网检索次数（与 JD 搜索分开计数，避免互相挤占）。 */
+    public static String dailyQuestionSearch(long userId, String date) {
+        return "oc:quota:daily-question-search:" + userId + ":" + date;
+    }
+
+    /** 出题检索结果缓存，按 query+count 摘要键。 */
+    public static String questionSearchQuery(String queryDigest) {
+        return "oc:qgen:search-q:" + queryDigest;
+    }
+
     /** 每日网页抓取次数。 */
     public static String dailyFetch(long userId, String date) {
         return "oc:quota:daily-fetch:" + userId + ":" + date;

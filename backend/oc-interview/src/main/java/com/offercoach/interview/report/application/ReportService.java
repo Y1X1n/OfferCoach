@@ -4,8 +4,14 @@ import com.offercoach.common.error.BizException;
 import com.offercoach.common.error.ErrorCode;
 import com.offercoach.interview.feedback.application.port.AnswerFeedbackRepository;
 import com.offercoach.interview.feedback.domain.AnswerFeedback;
+import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
+import com.offercoach.interview.jd.domain.JobDescription;
 import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.report.domain.InterviewReport;
+import com.offercoach.interview.resume.application.port.ResumeRepository;
+import com.offercoach.interview.resume.domain.Resume;
+import com.offercoach.interview.session.application.QuestionContextBuilder;
+import com.offercoach.interview.session.application.QuestionContextBuilder.QuestionContext;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
@@ -20,7 +26,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +62,9 @@ public class ReportService {
     private final InterviewAnswerRepository answerRepository;
     private final InterviewQuestionRepository questionRepository;
     private final InterviewSessionRepository sessionRepository;
+    private final ResumeRepository resumeRepository;
+    private final JobDescriptionRepository jdRepository;
+    private final QuestionContextBuilder contextBuilder;
     private final JsonCodec jsonCodec;
 
     public ReportService(
@@ -62,12 +73,18 @@ public class ReportService {
             InterviewAnswerRepository answerRepository,
             InterviewQuestionRepository questionRepository,
             InterviewSessionRepository sessionRepository,
+            ResumeRepository resumeRepository,
+            JobDescriptionRepository jdRepository,
+            QuestionContextBuilder contextBuilder,
             JsonCodec jsonCodec) {
         this.reportRepository = reportRepository;
         this.feedbackRepository = feedbackRepository;
         this.answerRepository = answerRepository;
         this.questionRepository = questionRepository;
         this.sessionRepository = sessionRepository;
+        this.resumeRepository = resumeRepository;
+        this.jdRepository = jdRepository;
+        this.contextBuilder = contextBuilder;
         this.jsonCodec = jsonCodec;
     }
 
@@ -175,9 +192,10 @@ public class ReportService {
                         .flatMap(feedback -> feedback.improvements().stream())
                         .toList(),
                 4);
-        List<InterviewReport.ImprovementItem> plan = plan(radar, risks);
+        List<InterviewReport.ImprovementItem> plan =
+                plan(radar, risks, technical(session), feedbacks, questionById, questionByAnswer);
         List<InterviewReport.BreakdownItem> breakdown = breakdown(feedbacks, questionById, questionByAnswer);
-        String summary = summary(overallScore, radar, feedbacks.size());
+        String summary = summary(overallScore, radar, feedbacks.size(), plan);
 
         boolean ready = reportRepository.markReady(
                         reportId,
@@ -227,7 +245,11 @@ public class ReportService {
         }
     }
 
-    private static String summary(BigDecimal overall, List<InterviewReport.RadarItem> radar, int count) {
+    private static String summary(
+            BigDecimal overall,
+            List<InterviewReport.RadarItem> radar,
+            int count,
+            List<InterviewReport.ImprovementItem> plan) {
         String strongest = radar.stream()
                 .max(Comparator.comparingDouble(InterviewReport.RadarItem::score))
                 .map(InterviewReport.RadarItem::label)
@@ -236,12 +258,88 @@ public class ReportService {
                 .min(Comparator.comparingDouble(InterviewReport.RadarItem::score))
                 .map(InterviewReport.RadarItem::label)
                 .orElse("专业深度");
-        return "完成 " + count + " 题，总分 " + overall.toPlainString() + "。" + strongest + "表现相对突出，" + weakest
-                + "仍有提升空间。建议按改进计划做专项练习后再次模拟。";
+        String next = plan.isEmpty()
+                ? "建议按改进计划做专项练习后再次模拟。"
+                : "建议优先处理：" + truncate(plan.getFirst().action(), 120);
+        return "完成 " + count + " 题，总分 " + overall.toPlainString() + "（" + scoreBand(overall) + "）。" + strongest
+                + "表现相对突出，" + weakest + "仍有提升空间。" + next;
     }
 
-    private static List<InterviewReport.ImprovementItem> plan(
-            List<InterviewReport.RadarItem> radar, List<String> risks) {
+    /**
+     * 给总分一个可理解的等级，避免只有一个裸数字。
+     */
+    private static String scoreBand(BigDecimal overall) {
+        double value = overall == null ? 0.0 : overall.doubleValue();
+        if (value >= 85.0) {
+            return "卓越";
+        }
+        if (value >= 75.0) {
+            return "优秀";
+        }
+        if (value >= 60.0) {
+            return "良好";
+        }
+        if (value >= 45.0) {
+            return "基本合格";
+        }
+        return "待提升";
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= maxLength ? value : value.substring(0, maxLength) + "…";
+    }
+
+    private List<InterviewReport.ImprovementItem> plan(
+            List<InterviewReport.RadarItem> radar,
+            List<String> risks,
+            boolean technical,
+            List<AnswerFeedback> feedbacks,
+            Map<Long, InterviewQuestion> questionById,
+            Map<Long, Long> questionByAnswer) {
+        // 优先用最低分题目的具体改进项：动作与原因来自同一道题，避免“维度动作 + 随机风险”对不上。
+        List<FeedbackCandidate> candidates = new ArrayList<>();
+        for (AnswerFeedback feedback : feedbacks) {
+            Long questionId = questionByAnswer.get(feedback.answerId());
+            InterviewQuestion question = questionId == null ? null : questionById.get(questionId);
+            if (question != null && !feedback.improvements().isEmpty()) {
+                candidates.add(new FeedbackCandidate(feedback, question));
+            }
+        }
+        candidates.sort(Comparator.comparingDouble(
+                (FeedbackCandidate item) -> item.feedback().overallScore().doubleValue()));
+        List<InterviewReport.ImprovementItem> plan = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (FeedbackCandidate candidate : candidates) {
+            String action = candidate.feedback().improvements().getFirst();
+            if (!seen.add(action)) {
+                continue;
+            }
+            String reason = candidate.feedback().improvements().size() > 1
+                    ? candidate.feedback().improvements().get(1)
+                    : "本题得分 " + candidate.feedback().overallScore().toPlainString() + "，是当前优先补强的题目";
+            plan.add(new InterviewReport.ImprovementItem(
+                    plan.size() + 1,
+                    action,
+                    reason,
+                    resourceOf(candidate.question().dimension(), technical)));
+            if (plan.size() >= 3) {
+                return plan;
+            }
+        }
+        if (!plan.isEmpty()) {
+            return plan;
+        }
+        return dimensionPlan(radar, risks, technical);
+    }
+
+    /**
+     * 没有逐题改进项时的兜底：按五维最低项给通用动作。
+     */
+    private static List<InterviewReport.ImprovementItem> dimensionPlan(
+            List<InterviewReport.RadarItem> radar, List<String> risks, boolean technical) {
         List<InterviewReport.RadarItem> sorted = new ArrayList<>(radar);
         sorted.sort(Comparator.comparingDouble(InterviewReport.RadarItem::score));
         List<InterviewReport.ImprovementItem> plan = new ArrayList<>();
@@ -249,28 +347,53 @@ public class ReportService {
             InterviewReport.RadarItem item = sorted.get(index);
             String risk = risks.isEmpty() ? "该维度得分偏低" : risks.get(Math.min(index, risks.size() - 1));
             plan.add(new InterviewReport.ImprovementItem(
-                    index + 1, actionOf(item.dimension()), risk, resourceOf(item.dimension())));
+                    index + 1, actionOf(item.dimension(), technical), risk, resourceOf(item.dimension(), technical)));
         }
         return plan;
     }
 
-    private static String actionOf(String dimension) {
+    private record FeedbackCandidate(AnswerFeedback feedback, InterviewQuestion question) {}
+
+    private static String actionOf(String dimension, boolean technical) {
         return switch (dimension) {
             case "content" -> "用 STAR 重写两段项目经历，突出个人职责与结果";
             case "structure" -> "练习先结论后展开，分点控制回答结构";
-            case "depth" -> "补充缓存一致性、消息可靠性等方案的对比与取舍";
+            case "depth" -> technical ? "补充缓存一致性、消息可靠性等方案的对比与取舍" : "补一个具体案例：情境、你的判断依据、处置措施和结果";
             case "fit" -> "对照目标岗位 JD，逐条准备技能匹配案例";
             default -> "进行 3 分钟限时口述练习，减少填充词";
         };
     }
 
-    private static String resourceOf(String dimension) {
-        return switch (dimension) {
-            case "content", "structure" -> "STAR 模板与专项练习";
-            case "depth" -> "系统设计专题与错题复盘";
+    private static String resourceOf(String dimension, boolean technical) {
+        String key = dimension == null ? "" : dimension.toLowerCase(Locale.ROOT);
+        return switch (key) {
+            case "content", "structure", "project" -> "STAR 模板与专项练习";
+            case "depth" -> technical ? "系统设计专题与错题复盘" : "岗位案例库与专业复盘";
             case "fit" -> "目标岗位 JD 对照清单";
+            case "behavior" -> "行为面试情景演练";
             default -> "限时表达训练";
         };
+    }
+
+    /**
+     * 报告文案按岗位类型切换：非技术岗不能出现「缓存一致性 / 系统设计」这类技术建议。
+     */
+    private boolean technical(InterviewSession session) {
+        try {
+            Optional<Resume> resume = resumeRepository.findOwned(session.userId(), session.resumeId());
+            Optional<JobDescription> jd = jdRepository.findOwned(session.userId(), session.jdId());
+            if (resume.isEmpty() || jd.isEmpty()) {
+                return true;
+            }
+            QuestionContext context = contextBuilder.build(resume.get(), jd.get());
+            return context.technical();
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "报告生成读取岗位类型失败，按技术岗处理：sessionId={} reason={}",
+                    session.id(),
+                    exception.getClass().getSimpleName());
+            return true;
+        }
     }
 
     private static List<InterviewReport.BreakdownItem> breakdown(
