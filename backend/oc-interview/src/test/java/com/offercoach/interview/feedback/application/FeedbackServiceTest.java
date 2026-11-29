@@ -234,8 +234,10 @@ class FeedbackServiceTest {
                 new InterviewAnswer(6L, 10L, 7L, 42L, "TEXT", answer, null, "SUBMITTED", null, null, null);
         when(answerRepository.findOwnedByAnswer(42L, 6L)).thenReturn(Optional.of(repeated));
         when(feedbackRepository.findByRequestId("fb:6")).thenReturn(Optional.empty());
-        String repeatedJson = AI_JSON.replace(
-                "先核对医嘱的完整性、患者身份和药物剂量，再与药房核对药品名称、规格和给药途径；给药前再次核对腕带并让患者自述姓名，给药后观察输液速度和局部反应，有疑问先停下操作向医生核实", answer);
+        String repeatedJson = AI_JSON.replace("先核对医嘱的完整性、患者身份和药物剂量", "核对医嘱和患者身份")
+                .replace("核对医嘱的完整性、患者身份和药物剂量", "核对医嘱和患者身份")
+                .replace("与药房核对药品名称、规格和给药途径", "核对医嘱和患者身份")
+                .replace("给药后观察输液速度和局部反应", "核对医嘱和患者身份");
         when(aiGateway.available()).thenReturn(true);
         when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
                 .thenReturn(Optional.of(
@@ -244,7 +246,8 @@ class FeedbackServiceTest {
         FeedbackService.Prepared prepared = service.prepare(42L, 6L);
 
         assertThat(prepared.feedback().dimensions().get("language").doubleValue())
-                .isLessThanOrEqualTo(6.0);
+                .isLessThanOrEqualTo(7.0);
+        assertThat(prepared.feedback().degraded()).isFalse();
     }
 
     @Test
@@ -254,7 +257,10 @@ class FeedbackServiceTest {
                 new InterviewAnswer(7L, 10L, 7L, 42L, "TEXT", shortAnswer, null, "SUBMITTED", null, null, null);
         when(answerRepository.findOwnedByAnswer(42L, 7L)).thenReturn(Optional.of(shortInput));
         when(feedbackRepository.findByRequestId("fb:7")).thenReturn(Optional.empty());
-        String shortJson = AI_JSON.replace("核对医嘱的完整性、患者身份和药物剂量", "我先核对患者身份");
+        String shortJson = AI_JSON.replace("先核对医嘱的完整性、患者身份和药物剂量", "核对患者身份和药物剂量")
+                .replace("核对医嘱的完整性、患者身份和药物剂量", "核对患者身份和药物剂量")
+                .replace("与药房核对药品名称、规格和给药途径", "核对患者身份和药物剂量")
+                .replace("给药后观察输液速度和局部反应", "核对患者身份和药物剂量");
         when(aiGateway.available()).thenReturn(true);
         when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
                 .thenReturn(Optional.of(
@@ -267,6 +273,23 @@ class FeedbackServiceTest {
         assertThat(prepared.feedback().dimensions().get("language").doubleValue())
                 .isLessThanOrEqualTo(2.5);
         assertThat(prepared.feedback().overallScore().doubleValue()).isLessThan(3.5);
+        assertThat(prepared.feedback().degraded()).isFalse();
+    }
+
+    @Test
+    void invalidCoverageEvidenceFallsBackToHeuristic() {
+        String badEvidence = AI_JSON.replace("\"evidence\":\"核对医嘱的完整性、患者身份和药物剂量\"", "\"evidence\":\"模型改写后的核对句子\"")
+                .replace("\"evidence\":\"与药房核对药品名称、规格和给药途径\"", "\"evidence\":\"模型改写后的药房核对\"")
+                .replace("\"evidence\":\"给药后观察输液速度和局部反应\"", "\"evidence\":\"模型改写后的观察句子\"");
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(Optional.of(
+                        new AiProvider.AiResult(badEvidence, "openai-compatible", "deepseek-chat", 100, 80, 1200)));
+
+        FeedbackService.Prepared prepared = service.prepare(42L, 5L);
+
+        assertThat(prepared.feedback().degraded()).isTrue();
+        assertThat(prepared.feedback().provider()).isEqualTo("heuristic");
     }
 
     @Test

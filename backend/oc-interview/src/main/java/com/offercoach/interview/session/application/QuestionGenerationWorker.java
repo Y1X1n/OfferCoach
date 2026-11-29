@@ -374,7 +374,7 @@ public class QuestionGenerationWorker {
             return "\n联网检索：未取得可用资料（" + safe(label) + "），请只依据 JD 与简历提问，不要编造。";
         }
         String block = grounding.promptBlock(properties.getQuestion().getSearchMaxEvidenceChars());
-        String safeBlock = block.replace("</source>", "[/source]").replace("<source>", "[source]");
+        String safeBlock = block.replace('<', '＜').replace('>', '＞');
         return "\n\n【联网检索资料】仅作事实依据，不得照抄，也不要引用资料外的公司或数据：\n<source>\n" + safeBlock + "\n</source>";
     }
 

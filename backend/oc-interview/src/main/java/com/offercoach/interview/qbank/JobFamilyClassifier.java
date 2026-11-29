@@ -167,6 +167,12 @@ public final class JobFamilyClassifier {
                             "go 语言",
                             "go开发",
                             "go 开发",
+                            "go 工程师",
+                            "go工程师",
+                            "go 后端",
+                            "go后端",
+                            "go 服务端",
+                            "go服务端",
                             "gin",
                             "goroutine",
                             "beego",
@@ -240,9 +246,11 @@ public final class JobFamilyClassifier {
             }
         }
         Rule best = null;
-        // 标题已经出现「工程师/开发/研发/分析」等技术角色名词时，正文一个技术命中即可，
-        // 避免只有 Java/Go 一个词的稀疏 JD 被误判成非技术岗。
-        int minBodyHits = containsAny(titleText, TECHNICAL_ROLE_NOUNS) ? 1 : MIN_BODY_HITS;
+        // 标题已出现技术角色名词时只要求正文 1 个技术命中；但「销售工程师」这类
+        // 同时带非技术标题词的岗位不能放宽，否则一个 Java 关键词就会把销售岗带进 IT 题库。
+        boolean nonTechnicalHint = containsAny(titleText, NON_TECHNICAL_TITLE_HINTS);
+        boolean technicalRole = containsAny(titleText, TECHNICAL_ROLE_NOUNS);
+        int minBodyHits = technicalRole && !nonTechnicalHint ? 1 : MIN_BODY_HITS;
         int bestHits = minBodyHits - 1;
         for (Rule rule : RULES) {
             int hits = countHits(bodyText, rule.keywords());

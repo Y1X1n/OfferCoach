@@ -72,7 +72,9 @@ class JobFamilyClassifierTest {
     @Test
     void recognisesGoAndSparseTechnicalJd() {
         assertThat(JobFamilyClassifier.infer("Go 开发工程师", "Go")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("Go 工程师", "Go")).isEqualTo("后端");
         assertThat(JobFamilyClassifier.infer("高级开发工程师", "Java")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("销售工程师", "熟悉 Java 与 CRM 系统")).isEqualTo("通用");
         assertThat(JobFamilyClassifier.infer("Go-to-Market Manager", "制定 go-to-market 策略"))
                 .isEqualTo("通用");
         assertThat(JobFamilyClassifier.infer("项目经理", "负责交付与协调")).isEqualTo("通用");

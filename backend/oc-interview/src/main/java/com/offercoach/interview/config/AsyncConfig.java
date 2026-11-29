@@ -1,6 +1,7 @@
 package com.offercoach.interview.config;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -47,6 +48,8 @@ public class AsyncConfig {
         executor.setQueueCapacity(128);
         executor.setThreadNamePrefix("oc-feedback-");
         executor.setTaskDecorator(new MdcTaskDecorator());
+        // 队列满时在提交线程执行，宁可拖慢当前请求也不要丢反馈把回答卡在 SCORING。
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(20);
         executor.initialize();

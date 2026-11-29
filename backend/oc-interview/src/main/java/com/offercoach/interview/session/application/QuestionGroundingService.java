@@ -251,19 +251,43 @@ public class QuestionGroundingService {
     }
 
     private Source toSource(ToolDtos.SearchResult result) {
-        if (result == null || result.url() == null || result.url().isBlank()) {
+        if (result == null) {
             return null;
         }
-        String title = sanitizeInjection(firstNonBlank(result.title(), result.siteName(), result.url()));
+        String url = safeUrl(result.url());
+        if (url == null) {
+            return null;
+        }
+        String title = sanitizeInjection(firstNonBlank(result.title(), result.siteName(), url));
         if (title.isBlank()) {
-            title = result.url().strip();
+            title = url;
         }
         String excerpt = firstNonBlank(result.summary(), result.snippet(), result.content());
         return new Source(
                 truncate(title.strip(), MAX_TITLE_CHARS),
-                result.url().strip(),
+                url,
                 excerpt == null ? "" : truncate(sanitizeInjection(collapse(excerpt)), MAX_EXCERPT_CHARS),
                 result.siteName());
+    }
+
+    private static String safeUrl(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String url = raw.strip();
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (url.length() > 500
+                || !(lower.startsWith("http://") || lower.startsWith("https://"))
+                || url.indexOf('<') >= 0
+                || url.indexOf('>') >= 0) {
+            return null;
+        }
+        for (String marker : INJECTION_MARKERS) {
+            if (lower.contains(marker)) {
+                return null;
+            }
+        }
+        return url;
     }
 
     private List<ToolDtos.SearchResult> readCache(String key) {
