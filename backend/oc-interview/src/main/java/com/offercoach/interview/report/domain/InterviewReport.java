@@ -22,12 +22,33 @@ public record InterviewReport(
         int attempts,
         String lastError,
         OffsetDateTime generatedAt,
-        OffsetDateTime createdAt) {
+        OffsetDateTime createdAt,
+        int scoringVersion,
+        int scoringRevision,
+        ScoreStats scoringStats,
+        int jobRevision) {
+
+    public record ScoreStats(
+            BigDecimal scoredPerformance,
+            BigDecimal scoringCoverage,
+            int scored,
+            int submitted,
+            int total,
+            int skipped,
+            int unanswered,
+            String scoringMode) {}
 
     public record RadarItem(String dimension, String label, double score) {}
 
     public record ImprovementItem(int priority, String action, String reason, String resource) {}
 
     public record BreakdownItem(
-            long questionId, long answerId, long feedbackId, int seq, double score, String dimension, String summary) {}
+            long questionId,
+            Long answerId,
+            Long feedbackId,
+            int seq,
+            Double score,
+            String dimension,
+            String summary,
+            String status) {}
 }

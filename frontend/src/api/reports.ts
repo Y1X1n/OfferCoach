@@ -14,6 +14,7 @@ import { toPage } from './normalize'
 const DIMENSIONS: QuestionDimension[] = ['DEPTH', 'PROJECT', 'BEHAVIOR', 'FIT']
 
 interface ReportSummaryDto {
+  scoringVersion?: number | undefined
   id: string
   sessionId?: string | null | undefined
   status?: ReportStatus | undefined
@@ -29,6 +30,7 @@ interface ReportSummaryDto {
 
 function mapSummary(dto: ReportSummaryDto): ReportSummary {
   return {
+    scoringVersion: dto.scoringVersion ?? 1,
     id: dto.id,
     sessionId: dto.sessionId ?? '',
     status: dto.status ?? 'GENERATING',
@@ -60,6 +62,12 @@ function mapBreakdown(items: ReportBreakdownItem[]): ReportBreakdownItem[] {
 
 export function mapReport(dto: ReportDetailDto): Report {
   return {
+    scoringVersion: dto.scoringVersion ?? 1,
+    scoringRevision: dto.scoringRevision,
+    scoringMode: dto.scoringMode,
+    scoredPerformance: dto.scoredPerformance,
+    scoringCoverage: dto.scoringCoverage,
+    scoreCounts: dto.scoreCounts,
     id: dto.id,
     sessionId: dto.sessionId,
     title: dto.title ?? '模拟面试报告',

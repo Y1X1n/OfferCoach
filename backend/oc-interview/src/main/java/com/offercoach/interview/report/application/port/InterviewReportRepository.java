@@ -36,9 +36,9 @@ public interface InterviewReportRepository {
             String risksJson,
             String improvementPlanJson,
             String questionBreakdownJson,
+            String statsJson,
             String generationToken);
 
-    /** 失败重试计数：返回自增后的 attempts，行不存在、非 GENERATING 或租约丢失时返回 0。 */
     int incrementAttempts(long id, String lastError, String generationToken);
 
     /** 仅当前 owner 可置失败，返回影响行数。 */

@@ -37,6 +37,14 @@ public class InterviewReportDO {
 
     private String questionBreakdownJson;
 
+    private Integer jobRevision;
+
+    private Integer scoringVersion;
+
+    private Integer scoringRevision;
+
+    private String scoringStatsJson;
+
     private Integer attempts;
 
     private String lastError;

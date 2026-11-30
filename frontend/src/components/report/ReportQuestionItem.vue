@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
-import type { QuestionDimension, ReportBreakdownItem } from '@/types'
+import type { QuestionDimension, ReportBreakdownItem, ReportQuestionStatus } from '@/types'
 import { formatScore, scoreTone } from '@/utils/format'
 
 const props = withDefaults(defineProps<{ item: ReportBreakdownItem; open?: boolean }>(), {
@@ -25,6 +25,14 @@ const dimensionMeta: Record<QuestionDimension, string> = {
   DEPTH: '专业深度',
   BEHAVIOR: '行为面试',
   FIT: '岗位匹配',
+}
+
+const statusLabel: Record<ReportQuestionStatus, string> = {
+  SCORED: '已评分',
+  SKIPPED: '已跳过',
+  UNANSWERED: '未作答',
+  SCORING_FAILED: '评分失败',
+  REJECTED: '评审拒绝',
 }
 
 const toneText: Record<ReturnType<typeof scoreTone>, string> = {
@@ -63,7 +71,8 @@ const rewrittenAnswer = computed(() => feedback.value?.rewrittenAnswer ?? null)
         }}</span>
         <span class="mt-1 flex flex-wrap items-center gap-2">
           <span class="text-2xs text-text-muted">{{ meta }}</span>
-          <span class="text-2xs text-muted">满分 10 分</span>
+          <span v-if="item.status" class="text-2xs text-text-muted">{{ statusLabel[item.status] }}</span>
+          <span v-if="item.score !== null" class="text-2xs text-muted">满分 10 分</span>
         </span>
       </span>
       <span :class="['figure shrink-0 text-lg', tone ? toneText[tone] : 'text-text']">

@@ -30,12 +30,26 @@ const chart = computed(() => {
       y: pad + (1 - score / 100) * innerHeight,
       score,
       label: item.title || item.role,
+      version: item.scoringVersion ?? 1,
     }
+  })
+  const segments: (typeof coords)[] = []
+  const boundaries: number[] = []
+  coords.forEach((point, index) => {
+    const previous = coords[index - 1]
+    if (previous && previous.version !== point.version) {
+      boundaries.push((previous.x + point.x) / 2)
+    }
+    if (!previous || previous.version !== point.version) segments.push([])
+    segments.at(-1)?.push(point)
   })
   return {
     width,
     height,
-    polyline: coords.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' '),
+    boundaries,
+    segments: segments.map((segment) => segment.map((point) =>
+      `${point.x.toFixed(1)},${point.y.toFixed(1)}`,
+    ).join(' ')),
     coords,
     first: items[0]?.overallScore ?? 0,
     last: items[items.length - 1]?.overallScore ?? 0,
@@ -44,7 +58,7 @@ const chart = computed(() => {
 
 const delta = computed(() => {
   const value = chart.value
-  if (!value) return null
+  if (!value || value.boundaries.length) return null
   return Math.round((value.last - value.first) * 10) / 10
 })
 </script>
@@ -96,8 +110,20 @@ const delta = computed(() => {
           stroke-width="1"
           stroke-dasharray="3 4"
         />
+        <line
+          v-for="x in chart.boundaries"
+          :key="x"
+          :x1="x"
+          y1="10"
+          :x2="x"
+          y2="110"
+          class="stroke-text-muted"
+          stroke-dasharray="3 4"
+        />
         <polyline
-          :points="chart.polyline"
+          v-for="segment in chart.segments"
+          :key="segment"
+          :points="segment"
           fill="none"
           stroke="currentColor"
           stroke-width="2"
@@ -115,6 +141,7 @@ const delta = computed(() => {
           <title>{{ point.label }}：{{ formatScore(point.score) }}</title>
         </circle>
       </svg>
+      <p v-if="chart.boundaries.length" class="mt-1 text-2xs text-text-muted">竖虚线标记计分口径切换。</p>
       <div class="mt-1 flex justify-between text-2xs text-text-muted">
         <span>{{ formatScore(chart.first) }}</span>
         <span>{{ formatScore(chart.last) }}</span>

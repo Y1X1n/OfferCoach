@@ -823,6 +823,10 @@ data: {"feedbackId":"50001","overallScore":8.1,"dimensions":{"content":8.5,"stru
 }
 ```
 
+`scoringVersion` 表示计分口径，`scoringRevision` 表示同份报告发布的评分快照版本。版本 2 的详情额外返回 `scoredPerformance`（0–100）、`scoringCoverage`（0–1）、`scoreCounts`（`scored/submitted/total/skipped/unanswered`）及 `scoringMode`（`MODEL/RULES/MIXED`）。旧报告使用版本 1，覆盖率字段可为空。
+
+版本 2 的逐题状态为 `SCORED/SKIPPED/UNANSWERED/SCORING_FAILED/REJECTED`。跳过和未答的题目得分为 0，评分失败或被拒绝的题目得分为空。整场成绩和雷达图使用同一分母，已评分表现仅使用有评分的题。评分覆盖率为已评分题数除以已提交题数。
+
 ### 8.2 重试与导出
 
 - `POST /reports/{id}/retry`：仅 `FAILED` 可重试，`202`；报告置回 `GENERATING`，会话置回 `REPORT_GENERATING`，重置 `attempts`，不扣额度；手动重试最多 3 次/报告。生成前会等待所有可评分回答完成，最多自动重试 6 次（每次间隔 5 秒）。

@@ -80,6 +80,7 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
             String risksJson,
             String improvementPlanJson,
             String questionBreakdownJson,
+            String statsJson,
             String generationToken) {
         return reportMapper.markReady(
                 id,
@@ -90,6 +91,7 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
                 risksJson,
                 improvementPlanJson,
                 questionBreakdownJson,
+                statsJson,
                 generationToken);
     }
 
@@ -128,7 +130,13 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
                 row.getAttempts() == null ? 0 : row.getAttempts(),
                 row.getLastError(),
                 row.getGeneratedAt(),
-                row.getCreatedAt());
+                row.getCreatedAt(),
+                row.getScoringVersion() == null ? 1 : row.getScoringVersion(),
+                row.getScoringRevision() == null ? 0 : row.getScoringRevision(),
+                row.getScoringStatsJson() == null
+                        ? null
+                        : jsonCodec.read(row.getScoringStatsJson(), new TypeReference<InterviewReport.ScoreStats>() {}),
+                row.getJobRevision() == null ? 1 : row.getJobRevision());
     }
 
     private List<String> parseStrings(String json) {
