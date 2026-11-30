@@ -18,6 +18,7 @@ import com.offercoach.interview.session.application.port.InterviewAnswerReposito
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
 import com.offercoach.interview.session.domain.InterviewAnswer;
+import com.offercoach.interview.session.domain.InterviewLanguage;
 import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
 import com.offercoach.interview.session.domain.SessionConfig;
@@ -332,7 +333,11 @@ public class InterviewSessionService {
     /** 持锁发布整套题。生成、检索和模型调用均在进入此事务之前完成。 */
     @Transactional
     public boolean publishQuestions(
-            long userId, long sessionId, List<InterviewQuestion> questions, InterviewJobs.Job job) {
+            long userId,
+            long sessionId,
+            List<InterviewQuestion> questions,
+            String scoringContext,
+            InterviewJobs.Job job) {
         InterviewSession session =
                 sessionRepository.findOwnedForUpdate(userId, sessionId).orElse(null);
         if (job != null) {
@@ -355,7 +360,7 @@ public class InterviewSessionService {
                 throw new IllegalStateException("面试题写入失败");
             }
         }
-        if (!sessionRepository.markReady(sessionId)) {
+        if (!sessionRepository.markReady(sessionId, scoringContext)) {
             throw new IllegalStateException("发布面试题时未能更新会话状态");
         }
         return true;
@@ -559,8 +564,8 @@ public class InterviewSessionService {
             throw new BizException(
                     ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("interviewerStyle", "面试官风格必填")));
         }
-        if (config.language() == null || config.language().isBlank()) {
-            throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("language", "语言必填")));
+        if (InterviewLanguage.fromTag(config.language()).isEmpty()) {
+            throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("language", "支持简体中文、英语和日语")));
         }
     }
 

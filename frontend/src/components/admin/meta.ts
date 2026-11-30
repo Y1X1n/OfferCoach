@@ -43,7 +43,9 @@ const PROMPT_SCENE_LABELS: Record<string, string> = {
   RESUME_PARSE: '简历解析',
   JD_ANALYZE: 'JD 分析',
   QUESTION_GEN: '面试出题',
+  QUESTION_FOLLOW_UP: '面试追问',
   FEEDBACK: '回答评分',
+  FEEDBACK_EVIDENCE: '评分证据复核',
   REPORT: '报告生成',
 }
 

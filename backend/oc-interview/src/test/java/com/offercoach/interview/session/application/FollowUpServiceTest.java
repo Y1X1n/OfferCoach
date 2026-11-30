@@ -73,6 +73,9 @@ class FollowUpServiceTest {
     private InterviewSessionService sessionService;
 
     @Mock
+    private SessionScoringContext scoringContext;
+
+    @Mock
     private JobDescriptionRepository jdRepository;
 
     @InjectMocks

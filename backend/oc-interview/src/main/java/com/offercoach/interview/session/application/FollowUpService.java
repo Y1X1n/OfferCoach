@@ -58,6 +58,7 @@ public class FollowUpService {
     private final TransactionTemplate transactionTemplate;
     private final InterviewRequests requests;
     private final InterviewSessionService sessionService;
+    private final SessionScoringContext scoringContext;
     private final JobDescriptionRepository jdRepository;
 
     public FollowUpService(
@@ -70,6 +71,7 @@ public class FollowUpService {
             TransactionTemplate transactionTemplate,
             InterviewRequests requests,
             InterviewSessionService sessionService,
+            SessionScoringContext scoringContext,
             JobDescriptionRepository jdRepository) {
         this.sessionRepository = sessionRepository;
         this.questionRepository = questionRepository;
@@ -80,6 +82,7 @@ public class FollowUpService {
         this.transactionTemplate = transactionTemplate;
         this.requests = requests;
         this.sessionService = sessionService;
+        this.scoringContext = scoringContext;
         this.jdRepository = jdRepository;
     }
 
@@ -104,10 +107,13 @@ public class FollowUpService {
         Draft attempted = null;
         try {
             SessionConfig config = sessionService.configOf(pending.session());
-            String family = jdRepository
-                    .findOwned(userId, pending.session().jdId())
-                    .map(jd -> JobFamilyClassifier.infer(jd.title(), jd.rawText()))
-                    .orElse(JobFamilyClassifier.DEFAULT_FAMILY);
+            String family = scoringContext
+                    .read(sessionId)
+                    .map(snapshot -> snapshot.context().jobFamily())
+                    .orElseGet(() -> jdRepository
+                            .findOwned(userId, pending.session().jdId())
+                            .map(jd -> JobFamilyClassifier.infer(jd.title(), jd.rawText()))
+                            .orElse(JobFamilyClassifier.DEFAULT_FAMILY));
             Draft model = generate(pending.parent(), pending.answer(), config, family);
             attempted = model;
             result = transactionTemplate.execute(status -> {

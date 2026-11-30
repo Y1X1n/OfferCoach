@@ -37,7 +37,9 @@ public interface InterviewSessionRepository {
 
     boolean markPreparing(long id);
 
-    boolean markReady(long id);
+    boolean markReady(long id, String scoringContext);
+
+    Optional<String> findScoringContext(long id);
 
     boolean markGenerationFailed(long id, String failureReason);
 

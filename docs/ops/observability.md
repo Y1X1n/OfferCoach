@@ -57,7 +57,7 @@
 
 ### 面试任务
 
-`interview_job` 是任务状态来源。按 `kind` 统计待执行任务、最早到期时间、正在处理、租约过期及终态失败数。应用的「面试任务」日志包含任务类型、业务 ID、等待和处理耗时、尝试次数、重新领取标记及处理结果。Token 用量按 `ai_call_log` 的调用记录汇总，追问使用 `QUESTION_FOLLOW_UP` 场景。
+`interview_job` 是任务状态来源。按 `kind` 统计待执行任务、最早到期时间、正在处理、租约过期及终态失败数。应用的「面试任务」日志包含任务类型、业务 ID、等待和处理耗时、尝试次数、重新领取标记及处理结果。`retrieval_json.actualSource` 和 `fallbackReason` 可用于估算模板降级率。Token 用量按 `ai_call_log` 的调用记录汇总，追问使用 `QUESTION_FOLLOW_UP` 场景。
 
 发布时先停旧进程并等待在途任务收尾，再迁移和启动新版本。迁移把仍在 `PREPARING`、`SCORING`、`GENERATING` 的记录补入队列。用 `oc.interview.jobs.dispatch-enabled=false` 暂停新领取。切换时可通过 `oc.interview.jobs.kinds` 逐步启用 `QUESTIONS`、`FEEDBACK` 和 `REPORT`，每步核对待处理量和租约。切回旧版本前停新领取并等待在途写回，核对尚未处理的出题、评分和报告。切换过程中只保留一套调度入口。
 

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -49,11 +50,13 @@ class QuestionGenerationWorkerTest {
     private static final String AI_JSON =
             """
             {"questions":[
-              {"dimension":"DEPTH","difficulty":"EASY","text":"Q1","referencePoints":["a","b","c"],"whyThisQuestion":"w1"},
-              {"dimension":"DEPTH","difficulty":"MEDIUM","text":"Q2","referencePoints":["a","b","c"],"whyThisQuestion":"w2"},
-              {"dimension":"PROJECT","difficulty":"MEDIUM","text":"Q3","referencePoints":["a","b","c"],"whyThisQuestion":"w3"},
-              {"dimension":"PROJECT","difficulty":"HARD","text":"Q4","referencePoints":["a","b","c"],"whyThisQuestion":"w4"},
-              {"dimension":"BEHAVIOR","difficulty":"HARD","text":"Q5","referencePoints":["a","b","c"],"whyThisQuestion":"w5"}
+              {"slotId":"slot-1","dimension":"DEPTH","difficulty":"EASY","text":"请说明你实际采取的核验步骤","referencePoints":["a","b"]},
+              {"slotId":"slot-2","dimension":"DEPTH","difficulty":"EASY","text":"Q2","referencePoints":["a","b"]},
+              {"slotId":"slot-2","dimension":"DEPTH","difficulty":"EASY","text":"重复题位","referencePoints":[]},
+              {"slotId":"slot-3","dimension":"PROJECT","difficulty":"HARD","text":"错误难度","referencePoints":["a"]},
+              {"slotId":"slot-4","dimension":"DEPTH","difficulty":"MEDIUM","text":"错误维度","referencePoints":["a"]},
+              {"slotId":"slot-5","dimension":"BEHAVIOR","difficulty":"HARD","text":"请说明你实际采取的核验步骤","referencePoints":["a"]},
+              {"slotId":"slot-99","dimension":"BEHAVIOR","difficulty":"HARD","text":"未知题位","referencePoints":["a"]}
             ]}
             """;
 
@@ -105,7 +108,7 @@ class QuestionGenerationWorkerTest {
                 jsonCodec,
                 groundingService,
                 new InterviewProperties(),
-                org.mockito.Mockito.mock(InterviewJobs.class));
+                mock(InterviewJobs.class));
         InterviewSession session = new InterviewSession(
                 7L, 42L, 11L, 12L, SessionStatus.PREPARING, "{}", 5, 0, 0, null, null, null, null, null, null, null);
         when(sessionRepository.findAny(7L)).thenReturn(Optional.of(session));
@@ -117,7 +120,7 @@ class QuestionGenerationWorkerTest {
                         12L, 42L, "注册护士", null, "JD 原文", null, null, null, "hash", null, "MANUAL", null)));
         when(sessionService.configOf(session))
                 .thenReturn(new SessionConfig(5, "MIXED", "STANDARD", "TEXT", 120, "zh-CN"));
-        when(sessionService.publishQuestions(eq(42L), eq(7L), anyList(), isNull()))
+        when(sessionService.publishQuestions(eq(42L), eq(7L), anyList(), anyString(), isNull()))
                 .thenReturn(true);
     }
 
@@ -149,12 +152,20 @@ class QuestionGenerationWorkerTest {
         verify(groundingService).ground(42L, 7L, context);
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(aiGateway).complete(eq(AiScene.QUESTION_GEN), anyString(), prompt.capture());
-        assertThat(prompt.getValue()).contains("非技术岗", "https://example.com/nurse");
-        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), isNull());
+        assertThat(prompt.getValue()).contains("非技术岗", "https://example.com/nurse", "slot-1", "zh-CN", "STANDARD");
+        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), anyString(), isNull());
         assertThat(published.getValue()).extracting(InterviewQuestion::seq).containsExactly(1, 2, 3, 4, 5);
         Map<String, Object> retrieval =
                 jsonCodec.readMap(published.getValue().getFirst().retrievalJson());
         assertThat(retrieval).containsEntry("source", "GENERATED").containsEntry("groundingStatus", "HIT");
+        assertThat(published.getValue())
+                .extracting(
+                        question -> jsonCodec.readMap(question.retrievalJson()).get("actualSource"))
+                .containsExactly("MODEL", "TEMPLATE", "TEMPLATE", "TEMPLATE", "TEMPLATE");
+        assertThat(published.getValue())
+                .extracting(InterviewQuestion::text)
+                .doesNotHaveDuplicates()
+                .doesNotContain("错误维度", "错误难度", "未知题位", "Q2");
         assertThat(retrieval.get("searchSources"))
                 .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST)
                 .hasSize(1);
@@ -178,7 +189,7 @@ class QuestionGenerationWorkerTest {
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(aiGateway).complete(eq(AiScene.QUESTION_GEN), anyString(), prompt.capture());
         assertThat(prompt.getValue()).contains("技术岗").doesNotContain("联网检索资料");
-        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), isNull());
+        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), anyString(), isNull());
         Map<String, Object> retrieval =
                 jsonCodec.readMap(published.getValue().getFirst().retrievalJson());
         assertThat(retrieval).containsEntry("source", "GENERATED").doesNotContainKey("groundingStatus");
