@@ -825,11 +825,11 @@ data: {"feedbackId":"50001","overallScore":8.1,"dimensions":{"content":8.5,"stru
 
 `scoringVersion` 表示计分口径，`scoringRevision` 表示同份报告发布的评分快照版本。版本 2 的详情额外返回 `scoredPerformance`（0–100）、`scoringCoverage`（0–1）、`scoreCounts`（`scored/submitted/total/skipped/unanswered`）及 `scoringMode`（`MODEL/RULES/MIXED`）。旧报告使用版本 1，覆盖率字段可为空。
 
-版本 2 的逐题状态为 `SCORED/SKIPPED/UNANSWERED/SCORING_FAILED/REJECTED`。跳过和未答的题目得分为 0，评分失败或被拒绝的题目得分为空。整场成绩和雷达图使用同一分母，已评分表现仅使用有评分的题。评分覆盖率为已评分题数除以已提交题数。
+版本 2 的逐题状态为 `SCORED/SKIPPED/UNANSWERED/SCORING_FAILED/REJECTED`。跳过和未答的题目得分为 0，评分失败或被拒绝的题目得分为空。整场成绩和雷达图使用同一分母，已评分表现仅使用有评分的题。评分覆盖率为已评分题数除以已提交题数。迟到的评分会触发新版快照。
 
 ### 8.2 重试与导出
 
-- `POST /reports/{id}/retry`：仅 `FAILED` 可重试，`202`；报告置回 `GENERATING`，会话置回 `REPORT_GENERATING`，重置 `attempts`，不扣额度；手动重试最多 3 次/报告。生成前会等待所有可评分回答完成，最多自动重试 6 次（每次间隔 5 秒）。
+- `POST /reports/{id}/retry` 受理 `FAILED` 报告，返回 `202` 并登记新版本的报告任务。没有可用评分时还会重新安排失败回答的评分。等待评分期间按队列重新检查，业务失败按退避重试。
 - 逐题 `strengths/improvements/evidence` 按题目场景生成：项目题看职责与结果，技术题看原理与取舍，行为题看冲突与复盘，匹配题看动机与计划；同时参考 `referencePoints` 覆盖情况给出题目专属改进项。
 - 当前前端使用浏览器「打印 / 存为 PDF」，默认文件名由 `公司-岗位-YYMMDD` 构成（如 `云帆科技-高级后端工程师-261107`）；打印时会展开逐题拆解并临时切到浅色主题。
 - `POST /reports/{id}/export`（V1.1，未实现）：请求服务端生成 PDF，`202`；`GET /reports/{id}/export` 查询进度。

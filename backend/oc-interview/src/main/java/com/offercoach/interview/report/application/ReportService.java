@@ -101,7 +101,13 @@ public class ReportService {
      */
     @Transactional
     public void retry(long userId, long reportId) {
-        InterviewReport report = detail(userId, reportId);
+        InterviewReport initial = detail(userId, reportId);
+        sessionRepository
+                .findOwnedForUpdate(userId, initial.sessionId())
+                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND));
+        InterviewReport report = reportRepository
+                .findBySession(initial.sessionId())
+                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND));
         if (!"FAILED".equals(report.status())) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", report.status()));
         }
@@ -109,39 +115,42 @@ public class ReportService {
             throw new BizException(ErrorCode.STATE_CONFLICT);
         }
         sessionRepository.markReportGenerating(report.sessionId());
+        if ("NO_SCORABLE_FEEDBACK".equals(report.lastError())) {
+            for (InterviewAnswer answer : answerRepository.listOwnedBySession(userId, report.sessionId())) {
+                if ("FAILED".equals(answer.status()) && answerRepository.retryScoring(answer.id())) {
+                    jobs.retryFailedFeedback(answer.id(), report.sessionId(), userId);
+                }
+            }
+        }
         jobs.enqueue(InterviewJobs.Kind.REPORT, reportId, report.jobRevision() + 1, report.sessionId(), userId);
     }
 
     /**
      * 聚合反馈生成报告；由 worker 在抢占成功后调用。
      */
-    @Transactional
-    public void generate(long reportId, String generationToken) {
-        InterviewReport report = reportRepository
-                .findById(reportId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("reportId", reportId)));
-        if (!"GENERATING".equals(report.status())) {
+    @Transactional(noRollbackFor = EmptyFeedbackException.class)
+    public void generateForJob(InterviewJobs.Job job) {
+        long reportId = job.businessId();
+        InterviewSession session = sessionRepository
+                .findOwnedForUpdate(job.userId(), job.sessionId())
+                .orElseThrow(InterviewJobs.LeaseLostException::new);
+        InterviewReport report = reportRepository.findById(reportId).orElse(null);
+        if (report == null || !"GENERATING".equals(report.status()) || report.jobRevision() != job.revision()) {
+            jobs.complete(job);
             return;
         }
-        InterviewSession session = sessionRepository
-                .findOwnedForUpdate(report.userId(), report.sessionId())
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND));
-        List<AnswerFeedback> feedbacks = feedbackRepository.listLatestBySession(report.userId(), session.id());
-        List<InterviewAnswer> answers = answerRepository.listBySession(session.id());
-        Set<Long> feedbackAnswerIds = new java.util.HashSet<>();
-        for (AnswerFeedback feedback : feedbacks) {
-            feedbackAnswerIds.add(feedback.answerId());
-        }
-        boolean scoringPending = answers.stream()
-                .anyMatch(answer -> !feedbackAnswerIds.contains(answer.id())
-                        && !"FAILED".equals(answer.status())
-                        && !"REJECTED".equals(answer.status()));
-        if (scoringPending) {
-            throw new ScoringPendingException("评分尚未完成");
-        }
         List<InterviewQuestion> questions = questionRepository.listBySession(session.id());
-        SessionReportScoring.Snapshot scores = SessionReportScoring.calculate(questions, answers, feedbacks);
-        feedbacks = scores.feedbacks();
+        List<InterviewAnswer> answers = answerRepository.listBySession(session.id());
+        SessionReportScoring.Snapshot scores;
+        try {
+            scores = SessionReportScoring.calculate(
+                    questions, answers, feedbackRepository.listLatestBySession(report.userId(), session.id()));
+        } catch (EmptyFeedbackException exception) {
+            jobs.fail(job, "NO_SCORABLE_FEEDBACK");
+            markJobFailed(job, "NO_SCORABLE_FEEDBACK");
+            throw exception;
+        }
+        List<AnswerFeedback> feedbacks = scores.feedbacks();
         Map<Long, InterviewQuestion> questionById = new LinkedHashMap<>();
         for (InterviewQuestion question : questions) {
             questionById.put(question.id(), question);
@@ -166,6 +175,7 @@ public class ReportService {
         BigDecimal overallScore = scores.overallScore();
         String summary = summary(overallScore, scores.radar(), scores.stats(), plan);
 
+        jobs.complete(job);
         boolean ready = reportRepository.markReady(
                         reportId,
                         overallScore,
@@ -176,42 +186,18 @@ public class ReportService {
                         jsonCodec.write(plan),
                         jsonCodec.write(scores.breakdown()),
                         jsonCodec.write(scores.stats()),
-                        generationToken)
+                        job.revision())
                 > 0;
         if (!ready) {
-            log.warn("报告租约已失效，跳过完成写入：reportId={}", reportId);
-            return;
+            throw new IllegalStateException("报告版本已变化");
         }
         sessionRepository.complete(session.id(), overallScore);
         log.info("报告生成完成：reportId={} sessionId={} score={}", reportId, session.id(), overallScore);
     }
 
-    @Transactional
-    public void fail(long reportId, String generationToken, String error, int maxAttempts) {
-        int attempts = reportRepository.incrementAttempts(reportId, error, generationToken);
-        if (attempts == 0) {
-            return;
-        }
-        if (attempts >= maxAttempts) {
-            if (reportRepository.markFailed(reportId, error, generationToken) > 0) {
-                reportRepository
-                        .findById(reportId)
-                        .ifPresent(report -> sessionRepository.markReportFailed(report.sessionId()));
-            }
-        }
-    }
-
-    /**
-     * 无任何可聚合评分时直接终止报告，避免 6 次无效重试。
-     */
-    @Transactional
-    public void failFinal(long reportId, String generationToken, String error) {
-        InterviewReport report = reportRepository.findById(reportId).orElse(null);
-        if (report == null) {
-            return;
-        }
-        if (reportRepository.markFailed(reportId, error, generationToken) > 0) {
-            sessionRepository.markReportFailed(report.sessionId());
+    public void markJobFailed(InterviewJobs.Job job, String reason) {
+        if (reportRepository.markFailed(job.businessId(), reason, job.revision()) > 0) {
+            sessionRepository.markReportFailed(job.sessionId());
         }
     }
 

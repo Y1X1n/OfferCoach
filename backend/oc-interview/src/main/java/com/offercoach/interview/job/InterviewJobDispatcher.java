@@ -1,7 +1,10 @@
 package com.offercoach.interview.job;
 
 import com.offercoach.common.trace.JobTrace;
+import com.offercoach.interview.ai.InterviewMetrics;
+import com.offercoach.interview.config.InterviewProperties;
 import com.offercoach.interview.feedback.application.FeedbackService;
+import com.offercoach.interview.report.application.ReportService;
 import com.offercoach.interview.session.application.QuestionGenerationWorker;
 import java.time.Duration;
 import java.util.Arrays;
@@ -32,7 +35,10 @@ public class InterviewJobDispatcher {
     private final InterviewJobFailures failures;
     private final QuestionGenerationWorker questions;
     private final FeedbackService feedback;
+    private final ReportService reports;
+    private final InterviewProperties properties;
     private final Executor workers;
+    private final InterviewMetrics metrics;
     private final Set<InterviewJobs.Kind> kinds;
     private final Semaphore slots = new Semaphore(CAPACITY);
     private final Map<Long, InterviewJobs.Job> active = new ConcurrentHashMap<>();
@@ -42,18 +48,23 @@ public class InterviewJobDispatcher {
             InterviewJobFailures failures,
             QuestionGenerationWorker questions,
             FeedbackService feedback,
+            ReportService reports,
+            InterviewProperties properties,
             @Qualifier("interviewJobExecutor") Executor workers,
-            @Value("${oc.interview.jobs.kinds:QUESTIONS,FEEDBACK}") String kinds) {
+            InterviewMetrics metrics,
+            @Value("${oc.interview.jobs.kinds:QUESTIONS,FEEDBACK,REPORT}") String kinds) {
         this.jobs = jobs;
         this.failures = failures;
         this.questions = questions;
         this.feedback = feedback;
+        this.reports = reports;
+        this.properties = properties;
         this.workers = workers;
+        this.metrics = metrics;
         this.kinds = Arrays.stream(kinds.split(","))
                 .map(String::strip)
                 .filter(value -> !value.isEmpty())
                 .map(InterviewJobs.Kind::valueOf)
-                .filter(kind -> kind != InterviewJobs.Kind.REPORT)
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -94,7 +105,8 @@ public class InterviewJobDispatcher {
     public void run(InterviewJobs.Job job) {
         active.put(job.id(), job);
         long started = System.nanoTime();
-        int maxAttempts = DEFAULT_MAX_ATTEMPTS;
+        int maxAttempts =
+                job.kind() == InterviewJobs.Kind.REPORT ? properties.getReportMaxAttempts() : DEFAULT_MAX_ATTEMPTS;
         String result = "DONE";
         try {
             if (job.attempts() > maxAttempts) {
@@ -105,10 +117,16 @@ public class InterviewJobDispatcher {
             switch (job.kind()) {
                 case QUESTIONS -> questions.generateForJob(job);
                 case FEEDBACK -> feedback.prepareForJob(job);
+                case REPORT -> reports.generateForJob(job);
                 default -> throw new IllegalStateException("未知面试任务类型");
             }
         } catch (InterviewJobs.LeaseLostException exception) {
             result = "LEASE_LOST";
+        } catch (ReportService.EmptyFeedbackException exception) {
+            result = "NO_SCORABLE_FEEDBACK";
+        } catch (ReportService.ScoringPendingException exception) {
+            jobs.reschedule(job, "WAITING_FOR_FEEDBACK", 4, false);
+            result = "WAITING_FOR_FEEDBACK";
         } catch (RuntimeException exception) {
             String reason = exception.getClass().getSimpleName();
             reason = reason.substring(0, Math.min(reason.length(), 64));
@@ -123,6 +141,16 @@ public class InterviewJobDispatcher {
         } finally {
             active.remove(job.id(), job);
             long durationMs = (System.nanoTime() - started) / 1_000_000;
+            if (job.kind() == InterviewJobs.Kind.REPORT) {
+                String metricStatus =
+                        switch (result) {
+                            case "DONE" -> "success";
+                            case "WAITING_FOR_FEEDBACK" -> "pending";
+                            case "NO_SCORABLE_FEEDBACK" -> "empty";
+                            default -> "failed";
+                        };
+                metrics.reportGeneration(metricStatus, durationMs);
+            }
             log.info(
                     "面试任务：kind={} businessId={} attempt={} reclaimed={} queueMs={} processingMs={} result={}",
                     job.kind(),

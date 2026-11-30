@@ -9,7 +9,6 @@ import com.offercoach.interview.jd.application.JdPreviewStoreService;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
 import com.offercoach.interview.job.InterviewJobs;
-import com.offercoach.interview.report.application.ReportGenerationWorker;
 import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.report.domain.InterviewReport;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
@@ -69,7 +68,6 @@ public class InterviewSessionService {
     private final JobDescriptionRepository jdRepository;
     private final InterviewReportRepository reportRepository;
     private final InterviewJobs jobs;
-    private final ReportGenerationWorker reportGenerationWorker;
     private final QuotaService quotaService;
     private final JsonCodec jsonCodec;
     private final JdPreviewStoreService jdPreviewStoreService;
@@ -83,7 +81,6 @@ public class InterviewSessionService {
             JobDescriptionRepository jdRepository,
             InterviewReportRepository reportRepository,
             InterviewJobs jobs,
-            ReportGenerationWorker reportGenerationWorker,
             QuotaService quotaService,
             JsonCodec jsonCodec,
             JdPreviewStoreService jdPreviewStoreService,
@@ -95,7 +92,6 @@ public class InterviewSessionService {
         this.jdRepository = jdRepository;
         this.reportRepository = reportRepository;
         this.jobs = jobs;
-        this.reportGenerationWorker = reportGenerationWorker;
         this.quotaService = quotaService;
         this.jsonCodec = jsonCodec;
         this.jdPreviewStoreService = jdPreviewStoreService;
@@ -304,7 +300,7 @@ public class InterviewSessionService {
      * 结束会话：至少 1 题已答，事务内置 REPORT_GENERATING 并创建报告。
      */
     public Finished finish(long userId, long sessionId) {
-        Finished finished = transactionTemplate.execute(status -> {
+        return transactionTemplate.execute(status -> {
             InterviewSession session = sessionRepository
                     .findOwnedForUpdate(userId, sessionId)
                     .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
@@ -331,10 +327,6 @@ public class InterviewSessionService {
             log.info("会话结束，报告已排队：sessionId={} reportId={}", sessionId, reportId);
             return new Finished(reportId, reportStatus, REPORT_ESTIMATED_READY_MS);
         });
-        if (finished != null) {
-            reportGenerationWorker.kick(finished.reportId());
-        }
-        return finished;
     }
 
     /** 持锁发布整套题。生成、检索和模型调用均在进入此事务之前完成。 */
