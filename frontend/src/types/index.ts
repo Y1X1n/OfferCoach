@@ -330,6 +330,7 @@ export interface Question {
   answerText?: string | null | undefined
   durationMs?: number | null | undefined
   answerId?: string | null | undefined
+  followUpParent?: boolean | undefined
 }
 
 export type InterviewerStyle = 'GENTLE' | 'STANDARD' | 'PRESSURE'
@@ -353,6 +354,7 @@ export type InterviewStatus =
   | 'PAUSED'
   | 'FINISHED'
   | 'REPORT_GENERATING'
+  | 'REPORT_FAILED'
   | 'COMPLETED'
   | 'ABANDONED'
   | 'FAILED'
@@ -376,6 +378,8 @@ export interface InterviewSession {
   questionCount?: number | undefined
   reportId?: string | null | undefined
   quotaRefunded?: boolean | undefined
+  canFollowUp?: boolean | undefined
+  remainingFollowUps?: number | undefined
 }
 
 export interface InterviewCreatePayload {

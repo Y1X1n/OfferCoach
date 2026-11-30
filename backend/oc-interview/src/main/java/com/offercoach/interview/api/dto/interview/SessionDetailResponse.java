@@ -20,7 +20,9 @@ public record SessionDetailResponse(
         String startedAt,
         String lastActiveAt,
         String createdAt,
-        Boolean quotaRefunded) {
+        Boolean quotaRefunded,
+        boolean canFollowUp,
+        int remainingFollowUps) {
 
     public record ConfigView(
             int questionCount,

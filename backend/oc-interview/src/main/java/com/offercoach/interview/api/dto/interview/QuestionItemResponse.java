@@ -17,4 +17,5 @@ public record QuestionItemResponse(
         String whyThisQuestion,
         String answerText,
         Integer durationMs,
-        String answerId) {}
+        String answerId,
+        boolean followUpParent) {}

@@ -40,6 +40,8 @@ interface InterviewDto {
   questionCount?: number | null | undefined
   reportId?: string | null | undefined
   quotaRefunded?: boolean | null | undefined
+  canFollowUp?: boolean | undefined
+  remainingFollowUps?: number | undefined
 }
 
 interface QuestionDto {
@@ -55,6 +57,7 @@ interface QuestionDto {
   answerText?: string | null | undefined
   durationMs?: number | null | undefined
   answerId?: string | null | undefined
+  followUpParent?: boolean | undefined
 }
 
 const DIMENSIONS: QuestionDimension[] = ['DEPTH', 'PROJECT', 'BEHAVIOR', 'FIT']
@@ -125,6 +128,8 @@ export function mapInterview(dto: InterviewDto): InterviewSession {
     questionCount: dto.questionCount ?? undefined,
     reportId: dto.reportId ?? null,
     quotaRefunded: dto.quotaRefunded ?? undefined,
+    canFollowUp: dto.canFollowUp,
+    remainingFollowUps: dto.remainingFollowUps,
   }
 }
 
@@ -148,6 +153,7 @@ export function mapQuestion(dto: QuestionDto): Question {
     answerText: dto.answerText ?? null,
     durationMs: typeof dto.durationMs === 'number' ? dto.durationMs : null,
     answerId: dto.answerId ?? null,
+    followUpParent: dto.followUpParent,
   }
 }
 
@@ -202,11 +208,12 @@ export interface FollowUpQuestion {
 export async function requestFollowUp(
   interviewId: string,
   questionId: string,
+  idempotencyKey: string,
   timeoutMs = 150_000,
 ): Promise<FollowUpQuestion> {
   return request<FollowUpQuestion>(
     `/interviews/${encodeURIComponent(interviewId)}/questions/${encodeURIComponent(questionId)}/follow-up`,
-    { method: 'POST', timeoutMs },
+    { method: 'POST', timeoutMs, idempotencyKey },
   )
 }
 
