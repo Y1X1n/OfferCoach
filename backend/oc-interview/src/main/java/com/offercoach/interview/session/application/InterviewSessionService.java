@@ -246,23 +246,27 @@ public class InterviewSessionService {
      */
     @Transactional
     public void skip(long userId, long sessionId, long questionId) {
-        InterviewSession session = loadOwned(userId, sessionId);
+        InterviewSession session = sessionRepository
+                .findOwnedForUpdate(userId, sessionId)
+                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
         if (!SessionStatus.IN_PROGRESS.equals(session.status())) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", session.status()));
         }
         InterviewQuestion question = questionRepository
                 .findOwned(sessionId, questionId)
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("questionId", questionId)));
-        if (question.seq() != session.currentSeq()) {
+        if (!question.isAnswerableAt(session.currentSeq())
+                || question.isFollowUp() && questionRepository.hasOpenOriginals(sessionId)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NOT_CURRENT_QUESTION"));
         }
         if (!questionRepository.markSkipped(questionId)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "QUESTION_CLOSED"));
         }
-        if (!sessionRepository.advanceAfterSkip(sessionId)) {
+        int nextSeq = questionRepository.nextOpenSeq(sessionId, session.questionCount() + 1);
+        if (!sessionRepository.advanceQuestion(sessionId, nextSeq, false)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", reloadStatus(sessionId)));
         }
-        questionRepository.markAsked(sessionId, session.currentSeq() + 1);
+        questionRepository.markAsked(sessionId, nextSeq);
     }
 
     public void pause(long userId, long sessionId) {

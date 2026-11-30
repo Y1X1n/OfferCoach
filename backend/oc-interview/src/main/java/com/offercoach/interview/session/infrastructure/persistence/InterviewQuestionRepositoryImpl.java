@@ -2,9 +2,11 @@ package com.offercoach.interview.session.infrastructure.persistence;
 
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.domain.InterviewQuestion;
+import com.offercoach.interview.session.domain.QuestionRubric;
 import com.offercoach.interview.support.JsonCodec;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -99,7 +101,8 @@ public class InterviewQuestionRepositoryImpl implements InterviewQuestionReposit
             String text,
             List<String> referencePoints,
             String whyThisQuestion,
-            long parentQuestionId) {
+            long parentQuestionId,
+            String retrievalJson) {
         InterviewQuestionDO row = new InterviewQuestionDO();
         row.setSessionId(sessionId);
         row.setSeq(seq);
@@ -109,9 +112,9 @@ public class InterviewQuestionRepositoryImpl implements InterviewQuestionReposit
         row.setSource("FOLLOW_UP");
         row.setParentQuestionId(parentQuestionId);
         row.setReferencePointsJson(jsonCodec.write(referencePoints));
-        row.setContextJson("{}");
+        row.setContextJson(jsonCodec.write(Map.of("scoringPoints", QuestionRubric.points(referencePoints))));
         row.setWhyThisQuestion(whyThisQuestion);
-        row.setRetrievalJson("{}");
+        row.setRetrievalJson(retrievalJson);
         row.setStatus("PENDING");
         questionMapper.insert(row);
         return row.getId() == null ? 0 : row.getId();

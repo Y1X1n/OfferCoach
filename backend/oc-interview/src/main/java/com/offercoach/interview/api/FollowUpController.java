@@ -6,6 +6,7 @@ import com.offercoach.interview.session.application.FollowUpService.FollowUpQues
 import java.util.List;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -26,8 +27,10 @@ public class FollowUpController {
 
     @PostMapping("/{sessionId}/questions/{questionId}/follow-up")
     public FollowUpResponse followUp(
-            @PathVariable("sessionId") long sessionId, @PathVariable("questionId") long questionId) {
-        FollowUpQuestion question = followUpService.add(currentUser.userId(), sessionId, questionId);
+            @PathVariable("sessionId") long sessionId,
+            @PathVariable("questionId") long questionId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        FollowUpQuestion question = followUpService.add(currentUser.userId(), sessionId, questionId, key);
         return new FollowUpResponse(
                 Long.toString(question.id()),
                 question.seq(),

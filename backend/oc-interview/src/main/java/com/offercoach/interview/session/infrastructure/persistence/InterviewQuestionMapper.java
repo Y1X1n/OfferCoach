@@ -42,7 +42,7 @@ public interface InterviewQuestionMapper {
 
     @Select("SELECT " + COLUMNS
             + " FROM interview_question WHERE session_id = #{sessionId}"
-            + " AND (seq <= #{currentSeq} OR status IN ('ANSWERED', 'SKIPPED') OR source = 'FOLLOW_UP')"
+            + " AND (seq = #{currentSeq} OR status IN ('ANSWERED', 'SKIPPED'))"
             + " ORDER BY seq")
     List<InterviewQuestionDO> listVisible(@Param("sessionId") long sessionId, @Param("currentSeq") int currentSeq);
 

@@ -156,16 +156,6 @@ public class InterviewSessionRepositoryImpl implements InterviewSessionRepositor
     }
 
     @Override
-    public boolean advanceAfterAnswer(long id) {
-        return sessionMapper.advanceAfterAnswer(id) > 0;
-    }
-
-    @Override
-    public boolean advanceAfterSkip(long id) {
-        return sessionMapper.advanceAfterSkip(id) > 0;
-    }
-
-    @Override
     public boolean advanceQuestion(long id, int nextSeq, boolean answered) {
         return sessionMapper.advanceQuestion(id, nextSeq, answered) > 0;
     }

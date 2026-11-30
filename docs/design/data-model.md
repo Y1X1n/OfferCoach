@@ -496,6 +496,8 @@ CREATE INDEX idx_question_family_lower ON question_bank(status, lower(job_family
 - `answer_feedback.evidence` 格式：`[{"quote":"原文片段","reason":"评分依据"}]`，最多 3 条。
 - `interview_question.dimension` 是**题目主题**（专业深度/项目/行为/岗位匹配）；`answer_feedback.dimensions` 的 5 个键是**评分维度**，两套枚举不可混用。
 
+`interview_request` 用 `(session_id, user_id, operation, idempotency_key)` 保存请求摘要和结果 ID。语音转写及追问生成期间以租约标记正在处理，结束时随结果提交。游标修复迁移以旧会话的首道待答题为准。
+
 以下只读查询列出曾落库部分题目的失败会话，以及其扣减和返还流水。结果用于核对历史补偿，补偿需单独审批。
 
 ```sql

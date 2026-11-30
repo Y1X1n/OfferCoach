@@ -16,12 +16,15 @@ import com.offercoach.common.error.BizException;
 import com.offercoach.common.error.ErrorCode;
 import com.offercoach.interview.ai.AiCallLogger;
 import com.offercoach.interview.ai.AiGateway;
+import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
+import com.offercoach.interview.session.application.port.InterviewRequestRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
 import com.offercoach.interview.session.domain.InterviewAnswer;
 import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
+import com.offercoach.interview.session.domain.SessionConfig;
 import com.offercoach.interview.session.domain.SessionStatus;
 import com.offercoach.interview.support.JsonCodec;
 import java.time.OffsetDateTime;
@@ -63,6 +66,15 @@ class FollowUpServiceTest {
     /** 单测不需要真实事务：让 execute 直接执行回调，等价于事务已提交。 */
     private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
 
+    @Spy
+    private InterviewRequests requests = new InterviewRequests(mock(InterviewRequestRepository.class));
+
+    @Mock
+    private InterviewSessionService sessionService;
+
+    @Mock
+    private JobDescriptionRepository jdRepository;
+
     @InjectMocks
     private FollowUpService service;
 
@@ -72,6 +84,8 @@ class FollowUpServiceTest {
      */
     @BeforeEach
     void stubTransactionTemplate() {
+        when(sessionService.configOf(any()))
+                .thenReturn(new SessionConfig(8, "MEDIUM", "STANDARD", "TEXT", 120, "zh-CN"));
         when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
             TransactionCallback<?> callback = invocation.getArgument(0);
             return callback.doInTransaction(null);
@@ -89,7 +103,7 @@ class FollowUpServiceTest {
                 "{}",
                 8,
                 1,
-                2,
+                9,
                 null,
                 null,
                 "key",
@@ -123,19 +137,26 @@ class FollowUpServiceTest {
                 OffsetDateTime.now(),
                 null,
                 null);
-        when(sessionRepository.findOwned(7L, 100L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findOwnedForUpdate(7L, 100L)).thenReturn(Optional.of(session));
         when(questionRepository.findOwned(100L, 5L)).thenReturn(Optional.of(parent));
         when(answerRepository.findByQuestionId(5L)).thenReturn(Optional.of(answer));
         when(aiGateway.available()).thenReturn(false);
-        when(sessionRepository.lockForUpdate(100L)).thenReturn(true);
         when(questionRepository.countFollowUps(100L)).thenReturn(0L);
         when(questionRepository.maxSeq(100L)).thenReturn(8);
         when(questionRepository.insertFollowUp(
-                        eq(100L), eq(9), eq("DEPTH"), eq("MEDIUM"), anyString(), anyList(), anyString(), eq(5L)))
+                        eq(100L),
+                        eq(9),
+                        eq("DEPTH"),
+                        eq("MEDIUM"),
+                        anyString(),
+                        anyList(),
+                        anyString(),
+                        eq(5L),
+                        anyString()))
                 .thenReturn(99L);
         when(sessionRepository.incrementQuestionCount(100L)).thenReturn(true);
 
-        FollowUpService.FollowUpQuestion question = service.add(7L, 100L, 5L);
+        FollowUpService.FollowUpQuestion question = service.add(7L, 100L, 5L, null);
 
         assertThat(question.id()).isEqualTo(99L);
         assertThat(question.seq()).isEqualTo(9);
@@ -144,7 +165,7 @@ class FollowUpServiceTest {
         verify(aiCallLogger)
                 .log(
                         eq(7L),
-                        eq("QUESTION_GEN"),
+                        eq("QUESTION_FOLLOW_UP"),
                         eq("heuristic"),
                         eq("rules-v1"),
                         eq("DEGRADED"),
@@ -168,7 +189,7 @@ class FollowUpServiceTest {
                 "{}",
                 8,
                 1,
-                2,
+                9,
                 null,
                 null,
                 "key",
@@ -192,18 +213,25 @@ class FollowUpServiceTest {
                 "ANSWERED");
         InterviewAnswer answer = new InterviewAnswer(
                 9L, 100L, 5L, 7L, "TEXT", "我把 P95 从 800ms 降到 120ms", null, "SCORED", OffsetDateTime.now(), null, null);
-        when(sessionRepository.findOwned(7L, 100L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findOwnedForUpdate(7L, 100L)).thenReturn(Optional.of(session));
         when(questionRepository.findOwned(100L, 5L)).thenReturn(Optional.of(parent));
         when(answerRepository.findByQuestionId(5L)).thenReturn(Optional.of(answer));
         when(aiGateway.available()).thenReturn(false);
-        when(sessionRepository.lockForUpdate(100L)).thenReturn(true);
         when(questionRepository.countFollowUps(100L)).thenReturn(0L);
         when(questionRepository.maxSeq(100L)).thenReturn(8);
         when(questionRepository.insertFollowUp(
-                        anyLong(), anyInt(), anyString(), anyString(), anyString(), anyList(), anyString(), anyLong()))
+                        anyLong(),
+                        anyInt(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyList(),
+                        anyString(),
+                        anyLong(),
+                        anyString()))
                 .thenThrow(new DataIntegrityViolationException("duplicate key"));
 
-        assertThatThrownBy(() -> service.add(7L, 100L, 5L))
+        assertThatThrownBy(() -> service.add(7L, 100L, 5L, null))
                 .isInstanceOf(BizException.class)
                 .extracting(exception -> ((BizException) exception).errorCode())
                 .isEqualTo(ErrorCode.STATE_CONFLICT);
