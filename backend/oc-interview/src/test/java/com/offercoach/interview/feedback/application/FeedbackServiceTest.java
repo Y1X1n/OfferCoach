@@ -2,6 +2,7 @@ package com.offercoach.interview.feedback.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -21,6 +22,7 @@ import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
 import com.offercoach.interview.session.application.QuestionContextBuilder;
 import com.offercoach.interview.session.application.QuestionContextBuilder.QuestionContext;
+import com.offercoach.interview.session.application.SessionScoringContext;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
@@ -29,6 +31,7 @@ import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
 import com.offercoach.interview.support.JsonCodec;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,9 +52,9 @@ class FeedbackServiceTest {
             """
             {"assessment":{"alignment":"ON_TOPIC",
               "coverage":[
-                {"point":"核对患者身份","status":"EXPLAINED","evidence":"核对医嘱的完整性、患者身份和药物剂量"},
-                {"point":"核对药物","status":"EXPLAINED","evidence":"与药房核对药品名称、规格和给药途径"},
-                {"point":"观察不良反应","status":"EXPLAINED","evidence":"给药后观察输液速度和局部反应"}],
+                {"pointId":"p1","status":"EXPLAINED","evidence":"核对医嘱的完整性、患者身份和药物剂量"},
+                {"pointId":"p2","status":"EXPLAINED","evidence":"与药房核对药品名称、规格和给药途径"},
+                {"pointId":"p3","status":"EXPLAINED","evidence":"给药后观察输液速度和局部反应"}],
               "ownership":true,"concreteAction":true,"result":false,"reflection":false,
               "riskOrBoundary":true,"motivation":false,"plan":false,
               "structure":"PARTIAL","language":"CLEAR"},
@@ -73,12 +76,6 @@ class FeedbackServiceTest {
     private AnswerFeedbackRepository feedbackRepository;
 
     @Mock
-    private InterviewReportRepository reportRepository;
-
-    @Mock
-    private InterviewJobs jobs;
-
-    @Mock
     private ResumeRepository resumeRepository;
 
     @Mock
@@ -97,6 +94,15 @@ class FeedbackServiceTest {
     private AiCallLogger aiCallLogger;
 
     @Mock
+    private InterviewReportRepository reportRepository;
+
+    @Mock
+    private InterviewJobs jobs;
+
+    @Mock
+    private FeedbackEvidenceVerifier evidenceVerifier;
+
+    @Mock
     private TransactionTemplate transactionTemplate;
 
     private FeedbackService service;
@@ -104,6 +110,24 @@ class FeedbackServiceTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient()
+                .when(evidenceVerifier.verify(eq(42L), eq(10L), anyList()))
+                .thenAnswer(invocation -> {
+                    List<FeedbackEvidenceVerifier.Claim> claims = invocation.getArgument(2);
+                    Map<String, String> verdicts = new java.util.HashMap<>();
+                    for (var claim : claims) {
+                        boolean supported =
+                                switch (claim.pointId()) {
+                                    case "p1" -> claim.quote().contains("患者身份");
+                                    case "p2" -> claim.quote().contains("药品")
+                                            || claim.quote().contains("药物");
+                                    case "p3" -> claim.quote().contains("局部反应");
+                                    default -> false;
+                                };
+                        verdicts.put(claim.pointId(), supported ? "EXPLAINED" : "MISSING");
+                    }
+                    return Optional.of(verdicts);
+                });
         jsonCodec = new JsonCodec(new ObjectMapper());
         service = new FeedbackService(
                 sessionRepository,
@@ -112,6 +136,8 @@ class FeedbackServiceTest {
                 feedbackRepository,
                 reportRepository,
                 jobs,
+                new SessionScoringContext(sessionRepository, jsonCodec),
+                evidenceVerifier,
                 resumeRepository,
                 jdRepository,
                 contextBuilder,
@@ -191,7 +217,7 @@ class FeedbackServiceTest {
 
         assertThat(prepared.feedback().strengths().getFirst()).contains("核对对象具体");
         assertThat(prepared.feedback().improvements().getFirst()).contains("缺少发现剂量异常");
-        assertThat(prepared.feedback().evidence().getFirst().quote()).contains("先核对医嘱的完整性");
+        assertThat(prepared.feedback().evidence().getFirst().quote()).contains("核对医嘱的完整性");
         assertThat(prepared.feedback().dimensions()).hasSize(5);
         assertThat(prepared.feedback().dimensions().get("content").doubleValue())
                 .isGreaterThanOrEqualTo(8.0);
@@ -201,6 +227,35 @@ class FeedbackServiceTest {
         assertThat(prepared.feedback().degraded()).isFalse();
         assertThat(prepared.feedback().model()).contains("deepseek-chat");
         assertThat(prepared.feedback().provider()).isEqualTo("openai-compatible");
+    }
+
+    @Test
+    void unsupportedOriginalQuotesAndUnknownPointIdsCannotCreateCoverage() {
+        String invalid = AI_JSON.replace("核对医嘱的完整性、患者身份和药物剂量", "有疑问先停下操作向医生核实")
+                .replace("与药房核对药品名称、规格和给药途径", "有疑问先停下操作向医生核实")
+                .replace("\"pointId\":\"p3\"", "\"pointId\":\"unknown\"");
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(Optional.of(new AiProvider.AiResult(invalid, "fixed", "mock", 0, 0, 0)));
+
+        assertThat(service.prepare(42L, 5L).feedback().degraded()).isTrue();
+    }
+
+    @Test
+    void repeatingAValidPointIdDoesNotIncreaseTheScore() {
+        when(aiGateway.available()).thenReturn(true);
+        String onePoint = AI_JSON.replace("\"pointId\":\"p2\"", "\"pointId\":\"unknown\"")
+                .replace("\"pointId\":\"p3\"", "\"pointId\":\"unknown\"");
+        String duplicates = onePoint.replace("\"pointId\":\"unknown\"", "\"pointId\":\"p1\"");
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(
+                        Optional.of(new AiProvider.AiResult(onePoint, "mock", "fixed", 0, 0, 0)),
+                        Optional.of(new AiProvider.AiResult(duplicates, "mock", "fixed", 0, 0, 0)));
+
+        var single = service.prepare(42L, 5L).feedback();
+        var repeated = service.prepare(42L, 5L).feedback();
+        assertThat(repeated.dimensions()).isEqualTo(single.dimensions());
+        assertThat(repeated.degraded()).isFalse();
     }
 
     @Test

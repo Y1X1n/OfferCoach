@@ -267,6 +267,7 @@ def validate_questions(items: list[QuestionDraft], cfg: InterviewConfig) -> None
 - 离线评测用 200 条人工标注样本，计算 Spearman 相关系数，目标 ≥ 0.70。
 - 每季度复核一次标注集，修正 Drift；Prompt 大版本必须重新基线。
 
+评分模型用 `pointId` 提交候选覆盖等级和答复原文证据。服务端先核对 ID 和连续原文，再以 `FEEDBACK_EVIDENCE` 将评分点、引文和候选等级提交独立复核。复核可以降低覆盖等级，结果缺失时使用规则。只有术语列表的回答由规则直接处理。规则与模型辅助评分分别保存版本，报告可标记混合评分。
 
 ## 8. 追问
 
