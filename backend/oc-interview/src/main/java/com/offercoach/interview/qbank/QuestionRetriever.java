@@ -13,7 +13,14 @@ public interface QuestionRetriever {
      */
     List<RetrievedQuestion> retrieve(RetrieveQuery query);
 
-    record RetrieveQuery(String jobFamily, Set<String> keywords, int limit) {}
+    record RetrieveQuery(
+            String jobFamily,
+            Set<String> keywords,
+            Set<String> dimensions,
+            int limit,
+            long userId,
+            long sessionId,
+            String language) {}
 
     record RetrievedQuestion(
             long id,

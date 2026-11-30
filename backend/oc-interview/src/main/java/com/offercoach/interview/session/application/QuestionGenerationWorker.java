@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -160,7 +161,7 @@ public class QuestionGenerationWorker {
         QuestionPlan plan = QuestionPlan.of(count, config.difficulty());
         boolean technical = context.technical();
 
-        List<RetrievedQuestion> candidates = technical ? retrieve(context, count) : List.of();
+        List<RetrievedQuestion> candidates = technical ? retrieve(session, config, context, plan, count) : List.of();
         List<QuestionSelection.Selected> selected = QuestionSelection.select(plan.slots(), candidates);
         List<PendingDraft> drafts = new ArrayList<>();
         for (QuestionSelection.Selected item : selected) {
@@ -216,15 +217,22 @@ public class QuestionGenerationWorker {
                 grounding.sources().size());
     }
 
-    private List<RetrievedQuestion> retrieve(QuestionContext context, int count) {
+    private List<RetrievedQuestion> retrieve(
+            InterviewSession session, SessionConfig config, QuestionContext context, QuestionPlan plan, int count) {
         Set<String> keywords = context.keywords().isEmpty()
                 ? Set.of()
                 : Set.copyOf(context.keywords()
                         .subList(0, Math.min(context.keywords().size(), 12)));
         int limit = Math.min(MAX_CANDIDATES, Math.max(30, count * 6));
         try {
-            return questionRetriever.retrieve(
-                    new QuestionRetriever.RetrieveQuery(context.jobFamily(), keywords, limit));
+            return questionRetriever.retrieve(new QuestionRetriever.RetrieveQuery(
+                    context.jobFamily(),
+                    keywords,
+                    plan.slots().stream().map(QuestionPlan.Slot::dimension).collect(Collectors.toSet()),
+                    limit,
+                    session.userId(),
+                    session.id(),
+                    config.language()));
         } catch (RuntimeException exception) {
             log.warn("题库召回失败，改走生成：reason={}", exception.getClass().getSimpleName());
             return List.of();
