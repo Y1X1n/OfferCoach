@@ -6,6 +6,7 @@ import com.offercoach.interview.feedback.application.port.AnswerFeedbackReposito
 import com.offercoach.interview.feedback.domain.AnswerFeedback;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.report.domain.InterviewReport;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
@@ -52,6 +53,7 @@ public class ReportService {
     private final JobDescriptionRepository jdRepository;
     private final QuestionContextBuilder contextBuilder;
     private final JsonCodec jsonCodec;
+    private final InterviewJobs jobs;
 
     public ReportService(
             InterviewReportRepository reportRepository,
@@ -62,7 +64,8 @@ public class ReportService {
             ResumeRepository resumeRepository,
             JobDescriptionRepository jdRepository,
             QuestionContextBuilder contextBuilder,
-            JsonCodec jsonCodec) {
+            JsonCodec jsonCodec,
+            InterviewJobs jobs) {
         this.reportRepository = reportRepository;
         this.feedbackRepository = feedbackRepository;
         this.answerRepository = answerRepository;
@@ -72,6 +75,7 @@ public class ReportService {
         this.jdRepository = jdRepository;
         this.contextBuilder = contextBuilder;
         this.jsonCodec = jsonCodec;
+        this.jobs = jobs;
     }
 
     @Transactional(readOnly = true)
@@ -105,6 +109,7 @@ public class ReportService {
             throw new BizException(ErrorCode.STATE_CONFLICT);
         }
         sessionRepository.markReportGenerating(report.sessionId());
+        jobs.enqueue(InterviewJobs.Kind.REPORT, reportId, report.jobRevision() + 1, report.sessionId(), userId);
     }
 
     /**

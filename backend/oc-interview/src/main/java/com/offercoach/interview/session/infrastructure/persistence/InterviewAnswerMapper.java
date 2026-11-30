@@ -69,18 +69,9 @@ public interface InterviewAnswerMapper {
     @Update("UPDATE interview_answer SET status = 'SCORED' WHERE id = #{answerId} AND status <> 'REJECTED'")
     int markScored(@Param("answerId") long answerId);
 
-    /**
-     * 看门狗：长时间停留在 SCORING 的回答标记失败，前端可重试评分。
-     */
-    @Update(
-            """
-            UPDATE interview_answer
-            SET status = 'FAILED'
-            WHERE id IN (
-                SELECT id FROM interview_answer
-                WHERE status = 'SCORING' AND submitted_at < #{cutoff}
-                LIMIT 500
-            )
-            """)
-    int failStaleScoring(@Param("cutoff") java.time.OffsetDateTime cutoff);
+    @Update("UPDATE interview_answer SET status = 'FAILED' WHERE id = #{id} AND status IN ('SCORING', 'PENDING')")
+    int markScoringFailed(@Param("id") long answerId);
+
+    @Update("UPDATE interview_answer SET status = 'SCORING' WHERE id = #{id} AND status = 'FAILED'")
+    int retryScoring(@Param("id") long answerId);
 }

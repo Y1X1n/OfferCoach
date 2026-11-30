@@ -1,7 +1,6 @@
 package com.offercoach.interview.config;
 
 import java.util.concurrent.Executor;
-import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -37,27 +36,23 @@ public class AsyncConfig {
         return executor;
     }
 
-    /**
-     * 反馈评分：每题一次主模型调用（最长 AI_TIMEOUT，默认 60s，推理模型建议 120s），单独成池，避免把出题/简历解析挤到队列里。
-     */
-    @Bean(name = "feedbackExecutor")
-    public Executor feedbackExecutor() {
+    @Bean(name = "interviewJobExecutor")
+    public Executor interviewJobExecutor() {
+        int capacity = com.offercoach.interview.job.InterviewJobDispatcher.CAPACITY;
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(4);
-        executor.setMaxPoolSize(8);
-        executor.setQueueCapacity(128);
-        executor.setThreadNamePrefix("oc-feedback-");
+        executor.setCorePoolSize(capacity);
+        executor.setMaxPoolSize(capacity);
+        executor.setQueueCapacity(0);
+        executor.setThreadNamePrefix("oc-interview-job-");
         executor.setTaskDecorator(new MdcTaskDecorator());
-        // 队列满时在提交线程执行，宁可拖慢当前请求也不要丢反馈把回答卡在 SCORING。
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(20);
+        executor.setAwaitTerminationSeconds(30);
         executor.initialize();
         return executor;
     }
 
     /**
-     * AI 相关后台任务：出题、简历解析与报告生成，与 SSE / 反馈评分线程池隔离。
+     * 简历解析等后台任务，与持久化面试任务和 SSE 线程池隔离。
      */
     @Bean(name = "aiExecutor")
     public Executor aiExecutor() {
@@ -67,7 +62,7 @@ public class AsyncConfig {
         executor.setQueueCapacity(128);
         executor.setThreadNamePrefix("oc-ai-");
         executor.setTaskDecorator(new MdcTaskDecorator());
-        // 优雅停机：排队中的出题/解析任务先跑完，避免重启后会话停在 PREPARING 等看门狗兜底。
+        // 优雅停机时等待排队中的解析任务。
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
         executor.initialize();

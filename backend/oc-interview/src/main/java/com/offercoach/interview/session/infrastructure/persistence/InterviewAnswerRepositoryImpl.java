@@ -73,8 +73,13 @@ public class InterviewAnswerRepositoryImpl implements InterviewAnswerRepository 
     }
 
     @Override
-    public int failStaleScoring(java.time.OffsetDateTime cutoff) {
-        return answerMapper.failStaleScoring(cutoff);
+    public void markScoringFailed(long answerId) {
+        answerMapper.markScoringFailed(answerId);
+    }
+
+    @Override
+    public boolean retryScoring(long answerId) {
+        return answerMapper.retryScoring(answerId) > 0;
     }
 
     private static InterviewAnswer toAnswer(InterviewAnswerDO row) {

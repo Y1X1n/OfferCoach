@@ -4,6 +4,7 @@ import com.offercoach.common.cache.RedisKeys;
 import com.offercoach.common.error.BizException;
 import com.offercoach.common.error.ErrorCode;
 import com.offercoach.interview.config.InterviewProperties;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
@@ -19,7 +20,6 @@ import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +43,7 @@ public class AnswerService {
     private final InterviewAnswerRepository answerRepository;
     private final InterviewProperties properties;
     private final StringRedisTemplate redisTemplate;
-    private final ApplicationEventPublisher eventPublisher;
+    private final InterviewJobs jobs;
     private final InterviewRequests requests;
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -53,14 +53,14 @@ public class AnswerService {
             InterviewAnswerRepository answerRepository,
             InterviewProperties properties,
             StringRedisTemplate redisTemplate,
-            ApplicationEventPublisher eventPublisher,
+            InterviewJobs jobs,
             InterviewRequests requests) {
         this.sessionRepository = sessionRepository;
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.properties = properties;
         this.redisTemplate = redisTemplate;
-        this.eventPublisher = eventPublisher;
+        this.jobs = jobs;
         this.requests = requests;
     }
 
@@ -219,7 +219,7 @@ public class AnswerService {
                     exception.getClass().getSimpleName());
             token = null;
         }
-        eventPublisher.publishEvent(new AnswerSubmitted(userId, sessionId, answerId));
+        jobs.enqueue(InterviewJobs.Kind.FEEDBACK, answerId, 1, sessionId, userId);
         return new Submitted(answerId, "SCORING", token, STREAM_TOKEN_TTL_SECONDS);
     }
 

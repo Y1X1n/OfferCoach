@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,6 +18,7 @@ import com.offercoach.interview.ai.AiGateway;
 import com.offercoach.interview.config.InterviewProperties;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.qbank.QuestionRetriever;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
@@ -102,7 +104,8 @@ class QuestionGenerationWorkerTest {
                 aiCallLogger,
                 jsonCodec,
                 groundingService,
-                new InterviewProperties());
+                new InterviewProperties(),
+                org.mockito.Mockito.mock(InterviewJobs.class));
         InterviewSession session = new InterviewSession(
                 7L, 42L, 11L, 12L, SessionStatus.PREPARING, "{}", 5, 0, 0, null, null, null, null, null, null, null);
         when(sessionRepository.findAny(7L)).thenReturn(Optional.of(session));
@@ -114,7 +117,8 @@ class QuestionGenerationWorkerTest {
                         12L, 42L, "注册护士", null, "JD 原文", null, null, null, "hash", null, "MANUAL", null)));
         when(sessionService.configOf(session))
                 .thenReturn(new SessionConfig(5, "MIXED", "STANDARD", "TEXT", 120, "zh-CN"));
-        when(sessionService.publishQuestions(eq(42L), eq(7L), anyList())).thenReturn(true);
+        when(sessionService.publishQuestions(eq(42L), eq(7L), anyList(), isNull()))
+                .thenReturn(true);
     }
 
     @Test
@@ -146,7 +150,7 @@ class QuestionGenerationWorkerTest {
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(aiGateway).complete(eq(AiScene.QUESTION_GEN), anyString(), prompt.capture());
         assertThat(prompt.getValue()).contains("非技术岗", "https://example.com/nurse");
-        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture());
+        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), isNull());
         assertThat(published.getValue()).extracting(InterviewQuestion::seq).containsExactly(1, 2, 3, 4, 5);
         Map<String, Object> retrieval =
                 jsonCodec.readMap(published.getValue().getFirst().retrievalJson());
@@ -174,7 +178,7 @@ class QuestionGenerationWorkerTest {
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(aiGateway).complete(eq(AiScene.QUESTION_GEN), anyString(), prompt.capture());
         assertThat(prompt.getValue()).contains("技术岗").doesNotContain("联网检索资料");
-        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture());
+        verify(sessionService).publishQuestions(eq(42L), eq(7L), published.capture(), isNull());
         Map<String, Object> retrieval =
                 jsonCodec.readMap(published.getValue().getFirst().retrievalJson());
         assertThat(retrieval).containsEntry("source", "GENERATED").doesNotContainKey("groundingStatus");

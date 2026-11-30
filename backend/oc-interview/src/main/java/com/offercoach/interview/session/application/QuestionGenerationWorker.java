@@ -2,11 +2,13 @@ package com.offercoach.interview.session.application;
 
 import com.offercoach.ai.AiProvider;
 import com.offercoach.ai.AiScene;
+import com.offercoach.ai.AiUnavailableException;
 import com.offercoach.interview.ai.AiCallLogger;
 import com.offercoach.interview.ai.AiGateway;
 import com.offercoach.interview.config.InterviewProperties;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.qbank.QuestionRetriever;
 import com.offercoach.interview.qbank.QuestionRetriever.RetrievedQuestion;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
@@ -72,6 +74,7 @@ public class QuestionGenerationWorker {
     private final JsonCodec jsonCodec;
     private final QuestionGroundingService groundingService;
     private final InterviewProperties properties;
+    private final InterviewJobs jobs;
 
     public QuestionGenerationWorker(
             InterviewSessionRepository sessionRepository,
@@ -84,7 +87,8 @@ public class QuestionGenerationWorker {
             AiCallLogger aiCallLogger,
             JsonCodec jsonCodec,
             QuestionGroundingService groundingService,
-            InterviewProperties properties) {
+            InterviewProperties properties,
+            InterviewJobs jobs) {
         this.sessionRepository = sessionRepository;
         this.resumeRepository = resumeRepository;
         this.jdRepository = jdRepository;
@@ -96,6 +100,7 @@ public class QuestionGenerationWorker {
         this.jsonCodec = jsonCodec;
         this.groundingService = groundingService;
         this.properties = properties;
+        this.jobs = jobs;
     }
 
     /**
@@ -109,7 +114,7 @@ public class QuestionGenerationWorker {
         }
         InterviewSession session = found.get();
         try {
-            doGenerate(session);
+            doGenerate(session, null);
         } catch (RuntimeException exception) {
             log.warn(
                     "出题失败：sessionId={} reason={}",
@@ -128,12 +133,23 @@ public class QuestionGenerationWorker {
         }
     }
 
-    private void doGenerate(InterviewSession session) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void generateForJob(InterviewJobs.Job job) {
+        InterviewSession session =
+                sessionRepository.findOwned(job.userId(), job.sessionId()).orElse(null);
+        if (session == null || !SessionStatus.PREPARING.equals(session.status())) {
+            jobs.complete(job);
+            return;
+        }
+        doGenerate(session, job);
+    }
+
+    private void doGenerate(InterviewSession session, InterviewJobs.Job job) {
         long startedAt = System.nanoTime();
         Optional<Resume> resume = resumeRepository.findOwned(session.userId(), session.resumeId());
         Optional<JobDescription> jd = jdRepository.findOwned(session.userId(), session.jdId());
         if (resume.isEmpty() || jd.isEmpty()) {
-            throw new IllegalStateException("简历或 JD 已不可用");
+            throw new InterviewJobs.ObsoleteInputException();
         }
         QuestionContext context = contextBuilder.build(resume.get(), jd.get());
         SessionConfig config = sessionService.configOf(session);
@@ -168,10 +184,10 @@ public class QuestionGenerationWorker {
         }
         TokenUsage aiUsage = TokenUsage.EMPTY;
         if (needsAi) {
-            aiUsage = fillWithAi(drafts, context, technical, grounding);
+            aiUsage = fillWithAi(drafts, context, technical, grounding, job != null && job.attempts() < 3);
         }
         boolean published = sessionService.publishQuestions(
-                session.userId(), session.id(), buildQuestions(session.id(), drafts, technical, grounding));
+                session.userId(), session.id(), buildQuestions(session.id(), drafts, technical, grounding), job);
         boolean aiAvailable = aiGateway.available();
         aiCallLogger.log(
                 session.userId(),
@@ -219,13 +235,17 @@ public class QuestionGenerationWorker {
      * 用 AI 补齐题库未覆盖的槽位，返回本次消耗的 token 数（供 ai_call_log 记录）。
      */
     private TokenUsage fillWithAi(
-            List<PendingDraft> drafts, QuestionContext context, boolean technical, Grounding grounding) {
+            List<PendingDraft> drafts,
+            QuestionContext context,
+            boolean technical,
+            Grounding grounding,
+            boolean retryTransient) {
         List<PendingDraft> missing =
                 drafts.stream().filter(draft -> !draft.fromBank()).toList();
         if (missing.isEmpty()) {
             return TokenUsage.EMPTY;
         }
-        AiCall aiCall = callAi(missing, context, technical, grounding);
+        AiCall aiCall = callAi(missing, context, technical, grounding, retryTransient);
         List<AiDraft> aiDrafts = aiCall.drafts();
         int cursor = 0;
         for (PendingDraft draft : missing) {
@@ -251,7 +271,12 @@ public class QuestionGenerationWorker {
         return aiCall.usage();
     }
 
-    private AiCall callAi(List<PendingDraft> missing, QuestionContext context, boolean technical, Grounding grounding) {
+    private AiCall callAi(
+            List<PendingDraft> missing,
+            QuestionContext context,
+            boolean technical,
+            Grounding grounding,
+            boolean retryTransient) {
         if (!aiGateway.available()) {
             return AiCall.EMPTY;
         }
@@ -272,14 +297,18 @@ public class QuestionGenerationWorker {
                     + "\nJD 关键词：" + String.join("、", context.keywords())
                     + evidenceBlock(technical, grounding)
                     + "\n需要生成 " + missing.size() + " 道题，槽位：\n" + slots;
-            Optional<AiProvider.AiResult> result = aiGateway.complete(
-                    AiScene.QUESTION_GEN, aiGateway.systemPrompt(AiScene.QUESTION_GEN, SYSTEM_PROMPT), prompt);
+            String system = aiGateway.systemPrompt(AiScene.QUESTION_GEN, SYSTEM_PROMPT);
+            Optional<AiProvider.AiResult> result = retryTransient
+                    ? aiGateway.completeForJob(AiScene.QUESTION_GEN, system, prompt, true)
+                    : aiGateway.complete(AiScene.QUESTION_GEN, system, prompt);
             if (result.isEmpty()) {
                 return AiCall.EMPTY;
             }
             AiProvider.AiResult aiResult = result.get();
             TokenUsage usage = new TokenUsage(aiResult.tokensIn(), aiResult.tokensOut());
             return new AiCall(parseAiDrafts(aiResult.text()), usage);
+        } catch (AiUnavailableException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             log.warn("AI 出题输出非法，改用模板：reason={}", exception.getClass().getSimpleName());
             return AiCall.EMPTY;
