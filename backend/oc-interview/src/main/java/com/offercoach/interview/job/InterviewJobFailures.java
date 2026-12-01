@@ -1,5 +1,6 @@
 package com.offercoach.interview.job;
 
+import com.offercoach.interview.report.application.ReportService;
 import com.offercoach.interview.session.application.InterviewSessionService;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
@@ -13,16 +14,19 @@ public class InterviewJobFailures {
     private final InterviewSessionRepository sessions;
     private final InterviewSessionService sessionService;
     private final InterviewAnswerRepository answers;
+    private final ReportService reports;
 
     public InterviewJobFailures(
             InterviewJobs jobs,
             InterviewSessionRepository sessions,
             InterviewSessionService sessionService,
-            InterviewAnswerRepository answers) {
+            InterviewAnswerRepository answers,
+            ReportService reports) {
         this.jobs = jobs;
         this.sessions = sessions;
         this.sessionService = sessionService;
         this.answers = answers;
+        this.reports = reports;
     }
 
     @Transactional
@@ -34,6 +38,7 @@ public class InterviewJobFailures {
         switch (job.kind()) {
             case QUESTIONS -> sessionService.markGenerationFailed(job.userId(), job.sessionId(), "QUESTION_GEN_FAILED");
             case FEEDBACK -> answers.markScoringFailed(job.businessId());
+            case REPORT -> reports.markJobFailed(job, reason);
             default -> throw new IllegalStateException("未知面试任务类型");
         }
     }

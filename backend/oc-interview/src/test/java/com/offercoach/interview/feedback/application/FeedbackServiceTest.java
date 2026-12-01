@@ -16,6 +16,7 @@ import com.offercoach.interview.feedback.application.port.AnswerFeedbackReposito
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
 import com.offercoach.interview.job.InterviewJobs;
+import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
 import com.offercoach.interview.session.application.QuestionContextBuilder;
@@ -72,6 +73,9 @@ class FeedbackServiceTest {
     private AnswerFeedbackRepository feedbackRepository;
 
     @Mock
+    private InterviewReportRepository reportRepository;
+
+    @Mock
     private InterviewJobs jobs;
 
     @Mock
@@ -106,6 +110,7 @@ class FeedbackServiceTest {
                 questionRepository,
                 answerRepository,
                 feedbackRepository,
+                reportRepository,
                 jobs,
                 resumeRepository,
                 jdRepository,

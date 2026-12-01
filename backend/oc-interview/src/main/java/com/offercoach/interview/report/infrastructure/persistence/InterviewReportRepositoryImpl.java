@@ -61,16 +61,6 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
     }
 
     @Override
-    public List<Long> findStaleGenerating(int staleSeconds, int limit) {
-        return reportMapper.findStaleGenerating(staleSeconds, limit);
-    }
-
-    @Override
-    public boolean claim(long id, int staleSeconds, String generationToken) {
-        return reportMapper.claim(id, staleSeconds, generationToken) > 0;
-    }
-
-    @Override
     public int markReady(
             long id,
             BigDecimal overallScore,
@@ -81,7 +71,7 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
             String improvementPlanJson,
             String questionBreakdownJson,
             String statsJson,
-            String generationToken) {
+            int jobRevision) {
         return reportMapper.markReady(
                 id,
                 overallScore,
@@ -92,18 +82,17 @@ public class InterviewReportRepositoryImpl implements InterviewReportRepository 
                 improvementPlanJson,
                 questionBreakdownJson,
                 statsJson,
-                generationToken);
+                jobRevision);
     }
 
     @Override
-    public int incrementAttempts(long id, String lastError, String generationToken) {
-        Integer attempts = reportMapper.incrementAttempts(id, lastError, generationToken);
-        return attempts == null ? 0 : attempts;
+    public boolean requestRecalculation(long sessionId) {
+        return reportMapper.requestRecalculation(sessionId) > 0;
     }
 
     @Override
-    public int markFailed(long id, String lastError, String generationToken) {
-        return reportMapper.markFailed(id, lastError, generationToken);
+    public int markFailed(long id, String lastError, int jobRevision) {
+        return reportMapper.markFailed(id, lastError, jobRevision);
     }
 
     @Override

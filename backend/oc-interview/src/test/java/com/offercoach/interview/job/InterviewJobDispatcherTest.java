@@ -6,7 +6,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.offercoach.interview.ai.InterviewMetrics;
+import com.offercoach.interview.config.InterviewProperties;
 import com.offercoach.interview.feedback.application.FeedbackService;
+import com.offercoach.interview.report.application.ReportService;
 import com.offercoach.interview.session.application.QuestionGenerationWorker;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +26,10 @@ class InterviewJobDispatcherTest {
                 mock(InterviewJobFailures.class),
                 mock(QuestionGenerationWorker.class),
                 mock(FeedbackService.class),
+                mock(ReportService.class),
+                new InterviewProperties(),
                 accepted::add,
+                mock(InterviewMetrics.class),
                 "QUESTIONS,FEEDBACK,REPORT");
 
         dispatcher.poll();

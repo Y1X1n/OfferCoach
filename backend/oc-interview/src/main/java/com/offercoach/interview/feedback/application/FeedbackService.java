@@ -14,6 +14,7 @@ import com.offercoach.interview.feedback.domain.FeedbackEvidence;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
 import com.offercoach.interview.job.InterviewJobs;
+import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
 import com.offercoach.interview.session.application.QuestionContextBuilder;
@@ -136,6 +137,7 @@ public class FeedbackService {
     private final InterviewQuestionRepository questionRepository;
     private final InterviewAnswerRepository answerRepository;
     private final AnswerFeedbackRepository feedbackRepository;
+    private final InterviewReportRepository reportRepository;
     private final InterviewJobs jobs;
     private final ResumeRepository resumeRepository;
     private final JobDescriptionRepository jdRepository;
@@ -151,6 +153,7 @@ public class FeedbackService {
             InterviewQuestionRepository questionRepository,
             InterviewAnswerRepository answerRepository,
             AnswerFeedbackRepository feedbackRepository,
+            InterviewReportRepository reportRepository,
             InterviewJobs jobs,
             ResumeRepository resumeRepository,
             JobDescriptionRepository jdRepository,
@@ -164,6 +167,7 @@ public class FeedbackService {
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.feedbackRepository = feedbackRepository;
+        this.reportRepository = reportRepository;
         this.jobs = jobs;
         this.resumeRepository = resumeRepository;
         this.jdRepository = jdRepository;
@@ -275,6 +279,11 @@ public class FeedbackService {
                             .findByRequestId(requestId)
                             .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR));
             answerRepository.markScored(answer.id());
+            if (inserted > 0 && reportRepository.requestRecalculation(session.id())) {
+                sessionRepository.markReportGenerating(session.id());
+                var report = reportRepository.findBySession(session.id()).orElseThrow();
+                jobs.enqueue(InterviewJobs.Kind.REPORT, report.id(), report.jobRevision(), session.id(), userId);
+            }
             if (aiFeedback == null && inserted > 0) {
                 aiCallLogger.log(
                         userId,

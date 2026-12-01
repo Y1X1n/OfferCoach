@@ -44,7 +44,7 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(properties = "oc.interview.jobs.dispatch-enabled=false")
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
-class QuestionPublicationIntegrationTest {
+class InterviewFlowIntegrationTest {
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");

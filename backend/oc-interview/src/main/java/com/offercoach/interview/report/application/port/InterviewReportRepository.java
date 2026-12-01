@@ -22,11 +22,6 @@ public interface InterviewReportRepository {
 
     long count(long userId);
 
-    List<Long> findStaleGenerating(int staleSeconds, int limit);
-
-    boolean claim(long id, int staleSeconds, String generationToken);
-
-    /** 仅当前 owner 可完成，返回影响行数；0 表示租约已丢失或状态已变化。 */
     int markReady(
             long id,
             BigDecimal overallScore,
@@ -37,12 +32,11 @@ public interface InterviewReportRepository {
             String improvementPlanJson,
             String questionBreakdownJson,
             String statsJson,
-            String generationToken);
+            int jobRevision);
 
-    int incrementAttempts(long id, String lastError, String generationToken);
+    boolean requestRecalculation(long sessionId);
 
-    /** 仅当前 owner 可置失败，返回影响行数。 */
-    int markFailed(long id, String lastError, String generationToken);
+    int markFailed(long id, String lastError, int jobRevision);
 
     boolean resetForRetry(long userId, long id);
 }
