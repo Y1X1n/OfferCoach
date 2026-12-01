@@ -9,7 +9,6 @@ import com.offercoach.interview.api.dto.report.ReportStartedResponse;
 import com.offercoach.interview.api.dto.report.ReportSummaryResponse;
 import com.offercoach.interview.feedback.domain.AnswerFeedback;
 import com.offercoach.interview.report.application.ReportBreakdownResolver;
-import com.offercoach.interview.report.application.ReportGenerationWorker;
 import com.offercoach.interview.report.application.ReportMetaResolver;
 import com.offercoach.interview.report.application.ReportService;
 import com.offercoach.interview.report.domain.InterviewReport;
@@ -33,19 +32,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReportController {
 
     private final ReportService reportService;
-    private final ReportGenerationWorker reportGenerationWorker;
     private final ReportMetaResolver reportMetaResolver;
     private final ReportBreakdownResolver reportBreakdownResolver;
     private final CurrentUser currentUser;
 
     public ReportController(
             ReportService reportService,
-            ReportGenerationWorker reportGenerationWorker,
             ReportMetaResolver reportMetaResolver,
             ReportBreakdownResolver reportBreakdownResolver,
             CurrentUser currentUser) {
         this.reportService = reportService;
-        this.reportGenerationWorker = reportGenerationWorker;
         this.reportMetaResolver = reportMetaResolver;
         this.reportBreakdownResolver = reportBreakdownResolver;
         this.currentUser = currentUser;
@@ -76,7 +72,6 @@ public class ReportController {
     public ResponseEntity<ReportStartedResponse> retry(@PathVariable("id") String id) {
         long reportId = parseId(id);
         reportService.retry(currentUser.userId(), reportId);
-        reportGenerationWorker.kick(reportId);
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(new ReportStartedResponse(Long.toString(reportId), "GENERATING"));
     }
@@ -93,7 +88,8 @@ public class ReportController {
                 meta.role(),
                 meta.questionCount(),
                 timestamp(report.generatedAt()),
-                timestamp(report.createdAt()));
+                timestamp(report.createdAt()),
+                report.scoringVersion());
     }
 
     private ReportDetailResponse toDetail(long userId, InterviewReport report) {
@@ -101,9 +97,15 @@ public class ReportController {
         // 逐题素材按会话一次取齐：逐题查时 20 题要 60 条 SQL。
         // 生成中/失败的报告还没有 breakdown，前端会每 2-15 秒轮询一次详情——这时一条都不该查，
         // 否则每次轮询都白扫三张表（还把整段回答原文读出来丢掉）。
-        ReportBreakdownResolver.Sources sources = report.questionBreakdown().isEmpty()
-                ? ReportBreakdownResolver.Sources.empty()
-                : reportBreakdownResolver.resolve(userId, report.sessionId());
+        boolean versioned = report.scoringVersion() >= 2;
+        ReportBreakdownResolver.Sources sources = ReportBreakdownResolver.Sources.empty();
+        if (!report.questionBreakdown().isEmpty()) {
+            sources = versioned
+                    ? reportBreakdownResolver.resolveSnapshot(userId, report.sessionId())
+                    : reportBreakdownResolver.resolve(userId, report.sessionId());
+        }
+        var reportSources = sources;
+        var stats = report.scoringStats();
         return new ReportDetailResponse(
                 Long.toString(report.id()),
                 Long.toString(report.sessionId()),
@@ -124,18 +126,28 @@ public class ReportController {
                                 item.priority(), item.action(), item.reason(), item.resource()))
                         .toList(),
                 report.questionBreakdown().stream()
-                        .map(item -> toBreakdown(sources, item))
+                        .map(item -> toBreakdown(reportSources, item, versioned))
                         .toList(),
                 timestamp(report.generatedAt()),
-                timestamp(report.createdAt()));
+                timestamp(report.createdAt()),
+                report.scoringVersion(),
+                report.scoringRevision(),
+                stats == null ? null : stats.scoredPerformance(),
+                stats == null ? null : stats.scoringCoverage(),
+                stats == null
+                        ? null
+                        : new ReportDetailResponse.ScoreCounts(
+                                stats.scored(), stats.submitted(), stats.total(), stats.skipped(), stats.unanswered()),
+                stats == null ? null : stats.scoringMode());
     }
 
     /**
      * 逐题拆解补充回答原文与反馈证据：数据来自回答与反馈表，旧报告同样适用。
      */
     private ReportDetailResponse.BreakdownItem toBreakdown(
-            ReportBreakdownResolver.Sources sources, InterviewReport.BreakdownItem item) {
-        AnswerFeedback feedback = sources.feedback(item.answerId());
+            ReportBreakdownResolver.Sources sources, InterviewReport.BreakdownItem item, boolean versioned) {
+        Long feedbackKey = versioned ? item.feedbackId() : item.answerId();
+        AnswerFeedback feedback = feedbackKey == null ? null : sources.feedback(feedbackKey);
         ReportDetailResponse.FeedbackView feedbackView = feedback == null
                 ? null
                 : new ReportDetailResponse.FeedbackView(
@@ -150,15 +162,16 @@ public class ReportController {
                         feedback.rewrittenAnswer());
         return new ReportDetailResponse.BreakdownItem(
                 Long.toString(item.questionId()),
-                Long.toString(item.answerId()),
-                Long.toString(item.feedbackId()),
+                item.answerId() == null ? null : Long.toString(item.answerId()),
+                item.feedbackId() == null ? null : Long.toString(item.feedbackId()),
                 item.seq(),
                 item.score(),
                 item.dimension(),
                 item.summary(),
                 sources.questionText(item.questionId()),
-                sources.answerText(item.answerId()),
-                feedbackView);
+                item.answerId() == null ? null : sources.answerText(item.answerId()),
+                feedbackView,
+                item.status());
     }
 
     private static String timestamp(OffsetDateTime value) {

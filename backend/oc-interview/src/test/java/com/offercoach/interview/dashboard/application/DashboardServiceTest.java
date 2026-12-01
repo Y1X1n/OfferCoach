@@ -147,6 +147,10 @@ class DashboardServiceTest {
                 0,
                 null,
                 now,
-                now);
+                now,
+                1,
+                0,
+                null,
+                1);
     }
 }

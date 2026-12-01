@@ -22,7 +22,15 @@ public record ReportDetailResponse(
         List<ImprovementItem> improvementPlan,
         List<BreakdownItem> questionBreakdown,
         String generatedAt,
-        String createdAt) {
+        String createdAt,
+        int scoringVersion,
+        int scoringRevision,
+        BigDecimal scoredPerformance,
+        BigDecimal scoringCoverage,
+        ScoreCounts scoreCounts,
+        String scoringMode) {
+
+    public record ScoreCounts(int scored, int submitted, int total, int skipped, int unanswered) {}
 
     public record RadarItem(String dimension, String label, double score) {}
 
@@ -33,12 +41,13 @@ public record ReportDetailResponse(
             String answerId,
             String feedbackId,
             int seq,
-            double score,
+            Double score,
             String dimension,
             String summary,
             String question,
             String answer,
-            FeedbackView feedback) {}
+            FeedbackView feedback,
+            String status) {}
 
     /** 逐题反馈摘要：供报告页展示原文证据与改写建议。 */
     public record FeedbackView(

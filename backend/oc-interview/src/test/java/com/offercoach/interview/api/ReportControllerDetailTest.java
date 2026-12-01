@@ -12,7 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.offercoach.identity.security.CurrentUser;
 import com.offercoach.interview.feedback.domain.AnswerFeedback;
 import com.offercoach.interview.report.application.ReportBreakdownResolver;
-import com.offercoach.interview.report.application.ReportGenerationWorker;
 import com.offercoach.interview.report.application.ReportMetaResolver;
 import com.offercoach.interview.report.application.ReportService;
 import com.offercoach.interview.report.domain.InterviewReport;
@@ -44,7 +43,6 @@ class ReportControllerDetailTest {
     @BeforeEach
     void setUp() {
         reportService = mock(ReportService.class);
-        ReportGenerationWorker worker = mock(ReportGenerationWorker.class);
         ReportMetaResolver metaResolver = mock(ReportMetaResolver.class);
         breakdownResolver = mock(ReportBreakdownResolver.class);
         CurrentUser currentUser = mock(CurrentUser.class);
@@ -53,7 +51,7 @@ class ReportControllerDetailTest {
                 .thenReturn(new ReportMetaResolver.Meta("简历标题", "某科技", "后端工程师", 2));
 
         mvc = MockMvcBuilders.standaloneSetup(
-                        new ReportController(reportService, worker, metaResolver, breakdownResolver, currentUser))
+                        new ReportController(reportService, metaResolver, breakdownResolver, currentUser))
                 .build();
     }
 
@@ -102,11 +100,15 @@ class ReportControllerDetailTest {
                 1,
                 null,
                 now,
-                now);
+                now,
+                1,
+                0,
+                null,
+                1);
     }
 
     private static InterviewReport.BreakdownItem breakdown(long questionId, long answerId, long feedbackId) {
-        return new InterviewReport.BreakdownItem(questionId, answerId, feedbackId, 1, 8.0, "TECH", "答得不错");
+        return new InterviewReport.BreakdownItem(questionId, answerId, feedbackId, 1, 8.0, "TECH", "答得不错", null);
     }
 
     private static AnswerFeedback feedback(long id, long answerId) {

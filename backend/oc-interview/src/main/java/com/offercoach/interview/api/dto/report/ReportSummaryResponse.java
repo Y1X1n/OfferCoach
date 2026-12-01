@@ -16,4 +16,5 @@ public record ReportSummaryResponse(
         String role,
         int questionCount,
         String generatedAt,
-        String createdAt) {}
+        String createdAt,
+        int scoringVersion) {}

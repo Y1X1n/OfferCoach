@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
                 <ScoreRing
                   :score="report.overallScore ?? 0"
                   :size="160"
-                  label="总分"
+                  :label="report.scoringVersion === 2 ? '整场成绩' : '总分'"
                   :sublabel="scoreVerdict"
                 />
               </div>
@@ -314,8 +314,28 @@ onBeforeUnmount(() => {
 
                 <h2 class="mt-2 text-xl font-medium tracking-tight text-text">本场面试总评</h2>
                 <p class="mt-2 max-w-2xl text-sm leading-6 text-text-2">{{ report.summary }}</p>
+                <p v-if="report.scoringMode === 'MIXED'" class="mt-2 text-xs text-text-muted">
+                  本场部分回答由规则评分，部分由模型辅助评分。
+                </p>
 
-                <dl class="mt-6 grid max-w-md grid-cols-3 gap-6 border-t border-border pt-4">
+                <dl v-if="report.scoreCounts" class="mt-6 grid max-w-lg grid-cols-2 gap-4 border-t border-border pt-4 sm:grid-cols-3">
+                  <div>
+                    <dt class="text-2xs text-text-muted">已评分表现</dt>
+                    <dd class="figure mt-1 text-lg text-text">{{ report.scoredPerformance == null ? '—' : formatScore(report.scoredPerformance) }}</dd>
+                  </div>
+                  <div>
+                    <dt class="text-2xs text-text-muted">评分覆盖率</dt>
+                    <dd class="figure mt-1 text-lg text-text">
+                      {{ Math.round((report.scoringCoverage ?? 0) * 100) }}%
+                      <span class="text-xs text-text-muted">{{ report.scoreCounts.scored }}/{{ report.scoreCounts.submitted }} 道已提交题</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-2xs text-text-muted">共 {{ report.scoreCounts.total }} 题</dt>
+                    <dd class="mt-1 text-sm text-text">跳过 {{ report.scoreCounts.skipped }} · 未答 {{ report.scoreCounts.unanswered }}</dd>
+                  </div>
+                </dl>
+                <dl v-else class="mt-6 grid max-w-md grid-cols-3 gap-6 border-t border-border pt-4">
                   <div>
                     <dt class="text-2xs text-text-muted">覆盖题目</dt>
                     <dd class="figure mt-1 text-lg text-text">{{ report.breakdown.length }}</dd>

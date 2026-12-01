@@ -38,6 +38,14 @@ public class ReportBreakdownResolver {
      * 一次取齐该会话的题目、回答与反馈；未找到的条目在 {@link Sources} 里就是 null。
      */
     public Sources resolve(long userId, long sessionId) {
+        return resolve(userId, sessionId, false);
+    }
+
+    public Sources resolveSnapshot(long userId, long sessionId) {
+        return resolve(userId, sessionId, true);
+    }
+
+    private Sources resolve(long userId, long sessionId, boolean snapshot) {
         Map<Long, String> questionTexts = new LinkedHashMap<>();
         for (InterviewQuestion question : questionRepository.listBySession(sessionId)) {
             questionTexts.put(question.id(), question.text());
@@ -46,8 +54,9 @@ public class ReportBreakdownResolver {
         for (InterviewAnswer answer : answerRepository.listOwnedBySession(userId, sessionId)) {
             answerTexts.put(answer.id(), answer.answerText());
         }
-        Map<Long, AnswerFeedback> feedbacks =
-                index(feedbackRepository.listLatestBySession(userId, sessionId), AnswerFeedback::answerId);
+        Map<Long, AnswerFeedback> feedbacks = snapshot
+                ? index(feedbackRepository.listBySession(sessionId), AnswerFeedback::id)
+                : index(feedbackRepository.listLatestBySession(userId, sessionId), AnswerFeedback::answerId);
         return new Sources(questionTexts, answerTexts, feedbacks);
     }
 

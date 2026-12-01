@@ -20,7 +20,6 @@ import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
 import com.offercoach.interview.support.JsonCodec;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -42,19 +41,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class ReportService {
 
     private static final Logger log = LoggerFactory.getLogger(ReportService.class);
-    private static final List<String> DIMENSIONS = List.of("content", "structure", "depth", "fit", "language");
-    private static final Map<String, String> LABELS = Map.of(
-            "content", "内容相关性",
-            "structure", "结构化表达",
-            "depth", "专业深度",
-            "fit", "岗位匹配",
-            "language", "语言表达");
-    private static final Map<String, Double> WEIGHTS = Map.of(
-            "content", 0.25,
-            "structure", 0.20,
-            "depth", 0.25,
-            "fit", 0.15,
-            "language", 0.15);
     private static final int MAX_PAGE_SIZE = 100;
 
     private final InterviewReportRepository reportRepository;
@@ -133,9 +119,9 @@ public class ReportService {
             return;
         }
         InterviewSession session = sessionRepository
-                .findAny(report.sessionId())
+                .findOwnedForUpdate(report.userId(), report.sessionId())
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND));
-        List<AnswerFeedback> feedbacks = feedbackRepository.listBySession(session.id());
+        List<AnswerFeedback> feedbacks = feedbackRepository.listLatestBySession(report.userId(), session.id());
         List<InterviewAnswer> answers = answerRepository.listBySession(session.id());
         Set<Long> feedbackAnswerIds = new java.util.HashSet<>();
         for (AnswerFeedback feedback : feedbacks) {
@@ -148,10 +134,9 @@ public class ReportService {
         if (scoringPending) {
             throw new ScoringPendingException("评分尚未完成");
         }
-        if (feedbacks.isEmpty()) {
-            throw new EmptyFeedbackException("没有可聚合的评分");
-        }
         List<InterviewQuestion> questions = questionRepository.listBySession(session.id());
+        SessionReportScoring.Snapshot scores = SessionReportScoring.calculate(questions, answers, feedbacks);
+        feedbacks = scores.feedbacks();
         Map<Long, InterviewQuestion> questionById = new LinkedHashMap<>();
         for (InterviewQuestion question : questions) {
             questionById.put(question.id(), question);
@@ -160,27 +145,6 @@ public class ReportService {
         for (InterviewAnswer answer : answers) {
             questionByAnswer.put(answer.id(), answer.questionId());
         }
-        Map<String, BigDecimal> totals = new LinkedHashMap<>();
-        for (String dimension : DIMENSIONS) {
-            totals.put(dimension, BigDecimal.ZERO);
-        }
-        for (AnswerFeedback feedback : feedbacks) {
-            for (String dimension : DIMENSIONS) {
-                BigDecimal value = feedback.dimensions().get(dimension);
-                if (value != null) {
-                    totals.put(dimension, totals.get(dimension).add(value));
-                }
-            }
-        }
-        List<InterviewReport.RadarItem> radar = new ArrayList<>();
-        BigDecimal overall = BigDecimal.ZERO;
-        for (String dimension : DIMENSIONS) {
-            BigDecimal average =
-                    totals.get(dimension).divide(BigDecimal.valueOf(feedbacks.size()), 1, RoundingMode.HALF_UP);
-            radar.add(new InterviewReport.RadarItem(dimension, LABELS.get(dimension), average.doubleValue()));
-            overall = overall.add(average.multiply(BigDecimal.valueOf(WEIGHTS.get(dimension))));
-        }
-        BigDecimal overallScore = overall.multiply(BigDecimal.TEN).setScale(1, RoundingMode.HALF_UP);
 
         List<String> highlights = distinctLimit(
                 feedbacks.stream()
@@ -193,19 +157,20 @@ public class ReportService {
                         .toList(),
                 4);
         List<InterviewReport.ImprovementItem> plan =
-                plan(radar, risks, technical(session), feedbacks, questionById, questionByAnswer);
-        List<InterviewReport.BreakdownItem> breakdown = breakdown(feedbacks, questionById, questionByAnswer);
-        String summary = summary(overallScore, radar, feedbacks.size(), plan);
+                plan(scores.radar(), risks, technical(session), feedbacks, questionById, questionByAnswer);
+        BigDecimal overallScore = scores.overallScore();
+        String summary = summary(overallScore, scores.radar(), scores.stats(), plan);
 
         boolean ready = reportRepository.markReady(
                         reportId,
                         overallScore,
-                        jsonCodec.write(radar),
+                        jsonCodec.write(scores.radar()),
                         summary,
                         jsonCodec.write(highlights),
                         jsonCodec.write(risks),
                         jsonCodec.write(plan),
-                        jsonCodec.write(breakdown),
+                        jsonCodec.write(scores.breakdown()),
+                        jsonCodec.write(scores.stats()),
                         generationToken)
                 > 0;
         if (!ready) {
@@ -248,7 +213,7 @@ public class ReportService {
     private static String summary(
             BigDecimal overall,
             List<InterviewReport.RadarItem> radar,
-            int count,
+            InterviewReport.ScoreStats stats,
             List<InterviewReport.ImprovementItem> plan) {
         String strongest = radar.stream()
                 .max(Comparator.comparingDouble(InterviewReport.RadarItem::score))
@@ -261,7 +226,8 @@ public class ReportService {
         String next = plan.isEmpty()
                 ? "建议按改进计划做专项练习后再次模拟。"
                 : "建议优先处理：" + truncate(plan.getFirst().action(), 120);
-        return "完成 " + count + " 题，总分 " + overall.toPlainString() + "（" + scoreBand(overall) + "）。" + strongest
+        return "已评分 " + stats.scored() + "/" + stats.submitted() + " 道提交题，整场成绩 "
+                + overall.toPlainString() + "（" + scoreBand(overall) + "）。" + strongest
                 + "表现相对突出，" + weakest + "仍有提升空间。" + next;
     }
 
@@ -396,32 +362,6 @@ public class ReportService {
         }
     }
 
-    private static List<InterviewReport.BreakdownItem> breakdown(
-            List<AnswerFeedback> feedbacks,
-            Map<Long, InterviewQuestion> questionById,
-            Map<Long, Long> questionByAnswer) {
-        List<InterviewReport.BreakdownItem> result = new ArrayList<>();
-        for (AnswerFeedback feedback : feedbacks) {
-            Long questionId = questionByAnswer.get(feedback.answerId());
-            InterviewQuestion question = questionId == null ? null : questionById.get(questionId);
-            if (question == null) {
-                continue;
-            }
-            String summary = feedback.strengths().isEmpty()
-                    ? "本题得分 " + feedback.overallScore().toPlainString()
-                    : feedback.strengths().getFirst();
-            result.add(new InterviewReport.BreakdownItem(
-                    question.id(),
-                    feedback.answerId(),
-                    feedback.id(),
-                    question.seq(),
-                    feedback.overallScore().doubleValue(),
-                    question.dimension(),
-                    summary));
-        }
-        return result;
-    }
-
     private static List<String> distinctLimit(List<String> items, int limit) {
         Set<String> unique = new LinkedHashSet<>(items);
         return unique.stream()
@@ -443,7 +383,7 @@ public class ReportService {
     }
 
     /**
-     * 所有回答均无可用反馈；直接终止报告，重试也不会恢复。
+     * 所有回答均无可用反馈；评分补齐后可重新生成报告。
      */
     public static class EmptyFeedbackException extends RuntimeException {
 

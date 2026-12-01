@@ -20,6 +20,7 @@ public interface InterviewReportMapper {
             highlights::text AS highlights_json, risks::text AS risks_json,
             improvement_plan::text AS improvement_plan_json,
             question_breakdown::text AS question_breakdown_json,
+            scoring_version, scoring_revision, scoring_stats::text AS scoring_stats_json,
             attempts, last_error, generated_at, created_at, updated_at
             """;
 
@@ -43,6 +44,7 @@ public interface InterviewReportMapper {
     @Select(
             """
             SELECT id, session_id, user_id, status, overall_score, summary, attempts, last_error,
+                   scoring_version, scoring_revision,
                    generated_at, created_at, updated_at
             FROM interview_report
             WHERE user_id = #{userId}
@@ -82,6 +84,8 @@ public interface InterviewReportMapper {
                 risks = CAST(#{risksJson,jdbcType=VARCHAR} AS jsonb),
                 improvement_plan = CAST(#{improvementPlanJson,jdbcType=VARCHAR} AS jsonb),
                 question_breakdown = CAST(#{questionBreakdownJson,jdbcType=VARCHAR} AS jsonb),
+                scoring_version = 2, scoring_revision = scoring_revision + 1,
+                scoring_stats = CAST(#{statsJson,jdbcType=VARCHAR} AS jsonb),
                 last_error = NULL, generated_at = now(), updated_at = now(), generation_token = NULL
             WHERE id = #{id} AND status = 'GENERATING' AND generation_token = #{token}
             """)
@@ -94,6 +98,7 @@ public interface InterviewReportMapper {
             @Param("risksJson") String risksJson,
             @Param("improvementPlanJson") String improvementPlanJson,
             @Param("questionBreakdownJson") String questionBreakdownJson,
+            @Param("statsJson") String statsJson,
             @Param("token") String token);
 
     @Select(
