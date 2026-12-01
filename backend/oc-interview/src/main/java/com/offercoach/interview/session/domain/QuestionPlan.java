@@ -25,7 +25,11 @@ public record QuestionPlan(List<Slot> slots) {
     /**
      * 每个维度一个槽位，难度按配置生成阶梯（MIXED 时 EASY→MEDIUM→HARD 递进）。
      */
-    public record Slot(String dimension, String difficulty) {}
+    public record Slot(String slotId, String dimension, String difficulty) {
+        public Slot(String dimension, String difficulty) {
+            this("", dimension, difficulty);
+        }
+    }
 
     public static QuestionPlan of(int questionCount, String difficulty) {
         int count = Math.max(1, questionCount);
@@ -33,7 +37,7 @@ public record QuestionPlan(List<Slot> slots) {
         List<String> difficulties = allocateDifficulties(count, difficulty);
         List<Slot> slots = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
-            slots.add(new Slot(dimensions.get(index), difficulties.get(index)));
+            slots.add(new Slot("slot-" + (index + 1), dimensions.get(index), difficulties.get(index)));
         }
         return new QuestionPlan(List.copyOf(slots));
     }

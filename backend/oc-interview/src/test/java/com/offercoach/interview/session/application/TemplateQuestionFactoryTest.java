@@ -3,7 +3,9 @@ package com.offercoach.interview.session.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.offercoach.interview.session.application.QuestionContextBuilder.QuestionContext;
+import com.offercoach.interview.session.domain.InterviewLanguage;
 import com.offercoach.interview.session.domain.QuestionPlan;
+import com.offercoach.interview.session.domain.SessionConfig;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -54,5 +56,29 @@ class TemplateQuestionFactoryTest {
         TemplateQuestionFactory.Draft draft =
                 TemplateQuestionFactory.create(new QuestionPlan.Slot("DEPTH", "MEDIUM"), 1, NURSE_CONTEXT);
         assertThat(draft.text()).contains("注册护士");
+    }
+
+    @Test
+    void japaneseTemplatesCarryRoleDifficultyAndScoringCriteria() {
+        var config = new SessionConfig(20, "HARD", "PRESSURE", "TEXT", 120, "ja-JP");
+        var slot = new QuestionPlan.Slot("DEPTH", "HARD");
+        var japanese = TemplateQuestionFactory.create(slot, 1, BACKEND_CONTEXT, true, config);
+        assertThat(InterviewLanguage.JAPANESE.matchesQuestion(japanese.text())).isTrue();
+        assertThat(japanese.text()).contains("本番運用", "二つの案", "結論から");
+        assertThat(japanese.referencePoints()).contains("前提変更時の比較と切り戻し基準");
+        var easy = TemplateQuestionFactory.create(
+                new QuestionPlan.Slot("DEPTH", "EASY"), 1, BACKEND_CONTEXT, true, config);
+        assertThat(easy.referencePoints()).contains("一つの具体的な行動");
+        assertThat(easy.text()).doesNotContain("切り戻し");
+    }
+
+    @Test
+    void rareRoleRetainsRelevantWorkWhenTheModelIsUnavailable() {
+        var context = new QuestionContext(
+                "通用", List.of(), List.of(), List.of(), null, "Museum Collections Registrar", List.of());
+        var config = new SessionConfig(5, "MEDIUM", "STANDARD", "TEXT", 120, "en-US");
+        var item = TemplateQuestionFactory.create(new QuestionPlan.Slot("DEPTH", "MEDIUM"), 1, context, false, config);
+        assertThat(item.text()).contains("accession records");
+        assertThat(InterviewLanguage.ENGLISH.matchesQuestion(item.text())).isTrue();
     }
 }

@@ -550,6 +550,7 @@
 }
 ```
 
+- 新会话的 `config.language` 支持简体中文、英语和日语，推荐使用 `zh-CN`、`en-US` 或 `ja-JP`。其他标签返回字段校验错误。既有会话继续读取原配置。
 - `jdId` 与 `previewToken` **至少提供一个**（同时提供时以 `jdId` 为准）；`previewToken` 来自 `POST /jds/preview`，在创建会话的同一事务内落库为 JD。
 - `previewToken` 提交成功后即失效；缓存过期返回 `409`（`details.reason=PREVIEW_EXPIRED`）。
 

@@ -22,6 +22,12 @@ const styleOptions: { value: InterviewerStyle; label: string; description: strin
   { value: 'PRESSURE', label: '压力', description: '追问与质疑' },
 ]
 
+const languageOptions = [
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'en-US', label: 'English' },
+  { value: 'ja-JP', label: '日本語' },
+] as const
+
 const timeLimitOptions: { value: number; label: string }[] = [
   { value: 60, label: '1 分钟' },
   { value: 120, label: '2 分钟' },
@@ -99,6 +105,27 @@ function chooseAnswerMode(option: { value: AnswerMode; disabled: boolean }) {
                 {{ count }}
               </span>
               <span class="block text-3xs text-text-muted">道题</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-medium text-text">出题语言</h3>
+          <div class="mt-2 grid grid-cols-3 gap-2" role="group" aria-label="出题语言">
+            <button
+              v-for="option in languageOptions"
+              :key="option.value"
+              type="button"
+              :aria-pressed="config.language === option.value"
+              :class="cn(
+                'rounded-md border px-2 py-2 text-center text-xs transition-colors',
+                config.language === option.value
+                  ? 'border-text/30 bg-surface-2 text-text'
+                  : 'border-border bg-surface text-text-2 hover:bg-surface-2',
+              )"
+              @click="patch({ language: option.value })"
+            >
+              {{ option.label }}
             </button>
           </div>
         </div>

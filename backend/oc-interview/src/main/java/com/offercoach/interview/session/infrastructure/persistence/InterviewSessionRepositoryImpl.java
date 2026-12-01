@@ -91,8 +91,13 @@ public class InterviewSessionRepositoryImpl implements InterviewSessionRepositor
     }
 
     @Override
-    public boolean markReady(long id) {
-        return sessionMapper.markReady(id) > 0;
+    public boolean markReady(long id, String scoringContext) {
+        return sessionMapper.markReady(id, scoringContext) > 0;
+    }
+
+    @Override
+    public Optional<String> findScoringContext(long id) {
+        return Optional.ofNullable(sessionMapper.findScoringContext(id));
     }
 
     @Override

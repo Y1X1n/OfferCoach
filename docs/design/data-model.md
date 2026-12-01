@@ -500,6 +500,8 @@ CREATE INDEX idx_question_family_lower ON question_bank(status, lower(job_family
 
 `interview_job` 用 `(kind, business_id, revision)` 去重。队列记录待执行时间、尝试次数、租约及终态。任务跟随会话删除。报告 `job_revision` 标识待生成版本，`scoring_revision` 只在发布评分结果时递增。`scoring_stats` 储存覆盖率和题目状态计数，旧报告仍能按原口径读取。
 
+`interview_session.scoring_context` 在题集发布时保存岗位/简历摘要与版本，以及评分规则版本。题目评分点及顺序随题目保存，`context_json.scoringPoints` 记录稳定 ID。旧会话沿用已存题目和简历/JD 数据。`retrieval_json.actualSource` 记录题库、模型或模板来源。模型批次用量在 `ai_call_log` 中记录一次，题目只保留所属请求的诊断数据。
+
 以下只读查询列出曾落库部分题目的失败会话，以及其扣减和返还流水。结果用于核对历史补偿，补偿需单独审批。
 
 ```sql

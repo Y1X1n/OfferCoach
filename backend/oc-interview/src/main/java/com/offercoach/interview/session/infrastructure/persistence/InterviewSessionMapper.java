@@ -105,10 +105,14 @@ public interface InterviewSessionMapper {
     @Update(
             """
             UPDATE interview_session
-            SET status = 'READY', updated_at = now()
+            SET status = 'READY', scoring_context = CAST(#{scoringContext,jdbcType=VARCHAR} AS jsonb),
+                updated_at = now()
             WHERE id = #{id} AND status = 'PREPARING'
             """)
-    int markReady(@Param("id") long id);
+    int markReady(@Param("id") long id, @Param("scoringContext") String scoringContext);
+
+    @Select("SELECT scoring_context::text FROM interview_session WHERE id = #{id}")
+    String findScoringContext(@Param("id") long id);
 
     @Update(
             """
