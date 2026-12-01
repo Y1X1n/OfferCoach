@@ -275,11 +275,12 @@ class FeedbackServiceTest {
 
     @Test
     void offTopicAnswerCapsContentDepthAndFit() {
-        String offTopic = AI_JSON.replace("\"alignment\":\"ON_TOPIC\"", "\"alignment\":\"OFF_TOPIC\"")
-                .replace("\"EXPLAINED\"", "\"MISSING\"")
-                .replace("\"ownership\":true", "\"ownership\":false")
-                .replace("\"concreteAction\":true", "\"concreteAction\":false")
-                .replace("\"riskOrBoundary\":true", "\"riskOrBoundary\":false");
+        InterviewQuestion question = mock(InterviewQuestion.class);
+        when(question.text()).thenReturn("Redis 缓存击穿后如何保护数据库？");
+        when(question.referencePoints()).thenReturn(List.of("判断依据", "备选方案与取舍", "验证方法"));
+        when(questionRepository.findOwned(10L, 7L)).thenReturn(Optional.of(question));
+        String offTopic = AI_JSON.replace(
+                "\"pointId\":\"p3\",\"status\":\"EXPLAINED\"", "\"pointId\":\"p3\",\"status\":\"MISSING\"");
         when(aiGateway.available()).thenReturn(true);
         when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
                 .thenReturn(Optional.of(
@@ -287,6 +288,9 @@ class FeedbackServiceTest {
 
         FeedbackService.Prepared prepared = service.prepare(42L, 5L);
 
+        assertThat(prepared.feedback().degraded()).isFalse();
+        assertThat(prepared.feedback().evidence()).hasSize(2);
+        assertThat(prepared.feedback().overallScore()).isLessThanOrEqualTo(BigDecimal.valueOf(4));
         assertThat(prepared.feedback().dimensions().get("content").doubleValue())
                 .isLessThanOrEqualTo(2.5);
         assertThat(prepared.feedback().dimensions().get("depth").doubleValue()).isLessThanOrEqualTo(3.0);

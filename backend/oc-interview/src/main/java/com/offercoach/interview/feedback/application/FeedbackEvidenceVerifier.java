@@ -88,14 +88,12 @@ public class FeedbackEvidenceVerifier {
             return Map.of();
         }
         Map<String, String> checks = new HashMap<>();
-        Set<String> seen = new HashSet<>();
         for (Object item : items) {
             if (item instanceof Map<?, ?> row
                     && row.get("pointId") instanceof String pointId
-                    && expected.contains(pointId)
                     && row.get("status") instanceof String status) {
                 String level = status.strip().toUpperCase(Locale.ROOT);
-                if (!seen.add(pointId)) {
+                if (!expected.remove(pointId)) {
                     checks.remove(pointId);
                 } else if (LEVELS.contains(level)) {
                     checks.put(pointId, level);

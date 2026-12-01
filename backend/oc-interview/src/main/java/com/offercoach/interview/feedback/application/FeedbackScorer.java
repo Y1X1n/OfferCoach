@@ -561,7 +561,7 @@ public final class FeedbackScorer {
      * 因此这里额外抽取中文双字词（去停用词）作为兜底；两者都抽不到时返回 {@link #UNKNOWN_RELEVANCE}，
      * 由调用方按「无法判断」处理，而不是当作跑题。</p>
      */
-    private static double questionRelevance(String questionText, String answerLower) {
+    static double questionRelevance(String questionText, String answerText) {
         if (questionText == null || questionText.isBlank()) {
             return UNKNOWN_RELEVANCE;
         }
@@ -583,6 +583,7 @@ public final class FeedbackScorer {
         if (terms.isEmpty()) {
             return UNKNOWN_RELEVANCE;
         }
+        String answerLower = answerText == null ? "" : answerText.toLowerCase(Locale.ROOT);
         long matched = terms.stream().filter(answerLower::contains).count();
         return matched / (double) terms.size();
     }
