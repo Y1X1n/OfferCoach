@@ -44,6 +44,68 @@ public interface QuestionBankMapper {
             """)
     List<QuestionBankDO> selectPublished(@Param("limit") int limit);
 
+    @Select(
+            """
+            <script>
+            WITH recent AS (
+                SELECT id FROM interview_session
+                WHERE user_id = #{userId} AND id != #{sessionId}
+                ORDER BY created_at DESC, id DESC LIMIT 5
+            ), excluded AS (
+                SELECT DISTINCT question.bank_question_id
+                FROM interview_question question JOIN recent ON recent.id = question.session_id
+                WHERE question.bank_question_id IS NOT NULL
+            )
+            <if test="!keywords.isEmpty()">
+                , keywords(word, pattern) AS (
+                    VALUES
+                    <foreach item="word" collection="keywords" separator=",">
+                        (CAST(#{word} AS text), '%' ||
+                            replace(replace(replace(#{word}, '!', '!!'), '%', '!%'), '_', '!_') || '%')
+                    </foreach>
+                ), matches AS (
+                    SELECT id, COUNT(*) AS hits FROM (
+                        SELECT q.id, k.word FROM keywords k JOIN question_bank q ON (
+                            q.tags @&gt; ARRAY[k.word]
+                            OR q.stem ILIKE k.pattern ESCAPE '!'
+                            OR q.title ILIKE k.pattern ESCAPE '!'
+                            OR q.title % k.word OR q.stem % k.word
+                        )
+                        WHERE q.status = 'PUBLISHED' AND lower(q.job_family) = lower(#{family})
+                          AND lower(q.language) LIKE #{language} || '%'
+                    ) matched GROUP BY id
+                )
+            </if>
+            , ranked AS (
+                SELECT q.id, q.title, q.job_family, q.dimension, q.difficulty,
+                       array_to_string(q.tags, chr(31)) AS tags_joined,
+                       q.stem, q.reference_answer, q.scoring_points::text AS scoring_points,
+                       q.source_repo, q.company, q.quality_score,
+                       row_number() OVER (PARTITION BY q.dimension ORDER BY
+                          <if test="!keywords.isEmpty()">matches.hits DESC,</if>
+                          q.has_reference_answer DESC, q.id) AS rank
+                FROM question_bank q
+                <if test="!keywords.isEmpty()">JOIN matches ON matches.id = q.id</if>
+                WHERE q.status = 'PUBLISHED' AND lower(q.job_family) = lower(#{family})
+                          AND lower(q.language) LIKE #{language} || '%'
+                AND q.dimension IN
+                <foreach item="dimension" collection="dimensions" open="(" separator="," close=")">
+                    #{dimension}
+                </foreach>
+                AND NOT EXISTS (SELECT 1 FROM excluded WHERE bank_question_id = q.id)
+            )
+            SELECT * FROM ranked WHERE rank &lt;= #{limitPerDimension}
+            </script>
+            """)
+    List<QuestionBankDO> recall(
+            @Param("family") String family,
+            @Param("keywords") List<String> keywords,
+            @Param("dimensions") java.util.Set<String> dimensions,
+            @Param("limitPerDimension") int limitPerDimension,
+            @Param("userId") long userId,
+            @Param("sessionId") long sessionId,
+            @Param("language") String language);
+
     @Insert(
             """
             INSERT INTO question_bank

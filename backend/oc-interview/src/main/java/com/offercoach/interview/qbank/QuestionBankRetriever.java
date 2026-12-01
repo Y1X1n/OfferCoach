@@ -20,8 +20,7 @@ import tools.jackson.core.type.TypeReference;
 @Component
 public class QuestionBankRetriever implements QuestionRetriever {
 
-    private static final int CANDIDATE_LIMIT = 200;
-    private static final int SUPPLEMENT_LIMIT = 100;
+    private static final double MIN_TEXT_RELEVANCE = 0.9;
     private static final int DEFAULT_LIMIT = 8;
     private static final int MAX_LIMIT = 50;
     private static final Set<String> TECHNICAL_FAMILIES = Set.of("后端", "前端", "AI-Agent", "数据", "算法", "系统设计");
@@ -50,7 +49,7 @@ public class QuestionBankRetriever implements QuestionRetriever {
         String family = JobFamilyClassifier.normalize(query.jobFamily());
         List<String> keywords = normalizeKeywords(query.keywords());
 
-        List<QuestionBankDO> candidates = collectCandidates(family);
+        List<QuestionBankDO> candidates = collectCandidates(query, family, keywords, limit);
         if (candidates.isEmpty()) {
             return List.of();
         }
@@ -61,7 +60,10 @@ public class QuestionBankRetriever implements QuestionRetriever {
             if (isJunk(row)) {
                 continue;
             }
-            scored.add(new Scored(row, score(row, family, keywords, queryText)));
+            double relevance = textRelevance(row, keywords, queryText);
+            if (keywords.isEmpty() || relevance >= MIN_TEXT_RELEVANCE) {
+                scored.add(new Scored(row, score(row, family, relevance)));
+            }
         }
         scored.sort(BY_SCORE);
         return balancedSelection(scored, limit).stream()
@@ -102,21 +104,38 @@ public class QuestionBankRetriever implements QuestionRetriever {
         return selected.stream().limit(limit).toList();
     }
 
-    private List<QuestionBankDO> collectCandidates(String family) {
+    private List<QuestionBankDO> collectCandidates(
+            RetrieveQuery query, String family, List<String> keywords, int limit) {
         Map<Long, QuestionBankDO> merged = new LinkedHashMap<>();
-        merge(merged, questionBankMapper.selectPublishedByFamily(family, CANDIDATE_LIMIT));
+        Set<String> dimensions = query.dimensions().isEmpty() ? Set.copyOf(DIMENSION_ORDER) : query.dimensions();
+        List<String> families = new ArrayList<>();
+        families.add(family);
         if (!JobFamilyClassifier.DEFAULT_FAMILY.equals(family)) {
-            merge(
-                    merged,
-                    questionBankMapper.selectPublishedByFamily(JobFamilyClassifier.DEFAULT_FAMILY, SUPPLEMENT_LIMIT));
+            families.add(JobFamilyClassifier.DEFAULT_FAMILY);
         }
         if (TECHNICAL_FAMILIES.contains(family) && !"系统设计".equals(family)) {
-            merge(merged, questionBankMapper.selectPublishedByFamily("系统设计", SUPPLEMENT_LIMIT));
+            families.add("系统设计");
         }
-        if (merged.isEmpty()) {
-            merge(merged, questionBankMapper.selectPublished(CANDIDATE_LIMIT));
+        int perDimension = Math.max(8, limit);
+        for (String candidateFamily : families) {
+            merge(
+                    merged,
+                    questionBankMapper.recall(
+                            candidateFamily,
+                            keywords,
+                            dimensions,
+                            perDimension,
+                            query.userId(),
+                            query.sessionId(),
+                            languagePrefix(query.language())));
         }
         return new ArrayList<>(merged.values());
+    }
+
+    private static String languagePrefix(String language) {
+        return language == null || language.isBlank()
+                ? "zh"
+                : language.toLowerCase(Locale.ROOT).split("[-_]")[0];
     }
 
     private static void merge(Map<Long, QuestionBankDO> target, List<QuestionBankDO> rows) {
@@ -134,7 +153,7 @@ public class QuestionBankRetriever implements QuestionRetriever {
                 || stem.regionMatches(true, 0, "https://", 0, 8);
     }
 
-    private static double score(QuestionBankDO row, String family, List<String> keywords, String queryText) {
+    private static double textRelevance(QuestionBankDO row, List<String> keywords, String queryText) {
         List<String> tags = tagsOf(row.getTagsJoined());
         String title = row.getTitle() == null ? "" : row.getTitle().toLowerCase(Locale.ROOT);
         String stem = row.getStem() == null ? "" : row.getStem().toLowerCase(Locale.ROOT);
@@ -158,7 +177,11 @@ public class QuestionBankRetriever implements QuestionRetriever {
             }
         }
         String document = title + " " + stem + " " + String.join(" ", lowerTags);
-        score += 2.5 * similarity(queryText, document);
+        return score + 2.5 * similarity(queryText, document);
+    }
+
+    private static double score(QuestionBankDO row, String family, double relevance) {
+        double score = relevance;
         String rowFamily = JobFamilyClassifier.normalize(row.getJobFamily());
         if (family.equals(rowFamily)) {
             score += 1.5;

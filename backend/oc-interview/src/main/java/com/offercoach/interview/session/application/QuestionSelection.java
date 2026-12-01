@@ -14,6 +14,8 @@ import java.util.Set;
  */
 public final class QuestionSelection {
 
+    private static final int MAX_PER_TOPIC = 2;
+
     private QuestionSelection() {}
 
     /**
@@ -31,31 +33,36 @@ public final class QuestionSelection {
                     .add(candidate);
         }
         Set<Long> used = new HashSet<>();
+        List<String> stems = new ArrayList<>();
+        Map<String, Integer> topics = new HashMap<>();
         List<Selected> result = new ArrayList<>(slots.size());
         for (QuestionPlan.Slot slot : slots) {
-            RetrievedQuestion picked = pick(byDimension.getOrDefault(slot.dimension(), List.of()), slot, used);
+            RetrievedQuestion picked = byDimension.getOrDefault(slot.dimension(), List.of()).stream()
+                    .filter(candidate -> slot.difficulty().equalsIgnoreCase(candidate.difficulty()))
+                    .filter(candidate -> !used.contains(candidate.id()))
+                    .filter(candidate -> !QuestionText.duplicates(candidate.stem(), stems))
+                    .filter(candidate -> topics.getOrDefault(topic(candidate), 0) < MAX_PER_TOPIC)
+                    .findFirst()
+                    .orElse(null);
             if (picked != null) {
                 used.add(picked.id());
+                stems.add(picked.stem());
+                String topic = topic(picked);
+                if (!topic.isBlank()) {
+                    topics.merge(topic, 1, Integer::sum);
+                }
             }
             result.add(new Selected(slot, picked));
         }
         return result;
     }
 
-    private static RetrievedQuestion pick(List<RetrievedQuestion> candidates, QuestionPlan.Slot slot, Set<Long> used) {
-        RetrievedQuestion fallback = null;
-        for (RetrievedQuestion candidate : candidates) {
-            if (used.contains(candidate.id())) {
-                continue;
-            }
-            if (slot.difficulty().equalsIgnoreCase(candidate.difficulty())) {
-                return candidate;
-            }
-            if (fallback == null) {
-                fallback = candidate;
-            }
-        }
-        return fallback;
+    private static String topic(RetrievedQuestion question) {
+        return question.tags().stream()
+                .filter(tag -> tag != null && !tag.isBlank())
+                .findFirst()
+                .map(tag -> tag.strip().toLowerCase(java.util.Locale.ROOT))
+                .orElse("");
     }
 
     public record Selected(QuestionPlan.Slot slot, RetrievedQuestion question) {
