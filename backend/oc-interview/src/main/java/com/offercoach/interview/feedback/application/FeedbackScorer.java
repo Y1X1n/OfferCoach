@@ -153,6 +153,27 @@ public final class FeedbackScorer {
         return new Result(overall, dimensions, strengths, improvements, evidence, narrative, rewritten);
     }
 
+    static EvidenceSignals evidenceSignals(String verifiedQuotes) {
+        String lower = verifiedQuotes.toLowerCase(Locale.ROOT);
+        return new EvidenceSignals(
+                containsAny(lower, FIRST_PERSON),
+                containsAny(lower, ACTION_MARKERS) || containsAny(lower, PROFESSIONAL_DEPTH_MARKERS),
+                containsAny(lower, RESULT_MARKERS),
+                containsAny(lower, REFLECTION_MARKERS),
+                containsAny(lower, TRADEOFF_MARKERS) || containsAny(lower, EDGE_MARKERS),
+                containsAny(lower, MOTIVATION_MARKERS),
+                containsAny(lower, PLAN_MARKERS));
+    }
+
+    record EvidenceSignals(
+            boolean ownership,
+            boolean action,
+            boolean result,
+            boolean reflection,
+            boolean riskOrBoundary,
+            boolean motivation,
+            boolean plan) {}
+
     private static Analysis analyze(
             Input input,
             String text,

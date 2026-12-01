@@ -241,7 +241,7 @@ def validate_questions(items: list[QuestionDraft], cfg: InterviewConfig) -> None
 5. 仍失败：若可回填则用 `dimensions` 计算 `overallScore`；否则返回 `AI_OUTPUT_INVALID`，前端提供重试，不重复扣额度。
 6. 模型未按定界符输出：降级为“全文作为反馈 + 规则评分”，标记 `degraded=true`。
 
-### 7.3 评分规则（写入 Prompt，代码不重复实现）
+### 7.3 评分规则
 
 | 维度 | 9–10 | 7–8 | 5–6 | 3–4 | 1–2 |
 |---|---|---|---|---|---|
@@ -254,7 +254,7 @@ def validate_questions(items: list[QuestionDraft], cfg: InterviewConfig) -> None
 **强制要求**：
 
 - 每条 `strengths/improvements` 必须具体，禁止“回答不错”“继续努力”等空话。
-- `evidence` 至少 1 条、最多 3 条，必须逐字引用回答原文；找不到证据时不得编造。
+- `evidence` 最多 3 条，必须逐字引用回答原文。没有通过复核的评分点时，模型辅助反馈的证据列表为空。
 - `rewrittenAnswer` 必须保留用户原始事实，不得虚构项目或数据；当套餐不含该权益时返回 `null`，并在 Prompt 中省略该段以节省 Token。
 - 回答过短（< 40 字）时，各维度最高 5 分，并在改进建议中说明原因。
 - 回答与题目无关时，`content ≤ 3`，整体不高于 4 分。
@@ -267,7 +267,7 @@ def validate_questions(items: list[QuestionDraft], cfg: InterviewConfig) -> None
 - 离线评测用 200 条人工标注样本，计算 Spearman 相关系数，目标 ≥ 0.70。
 - 每季度复核一次标注集，修正 Drift；Prompt 大版本必须重新基线。
 
-评分模型用 `pointId` 提交候选覆盖等级和答复原文证据。服务端先核对 ID 和连续原文，再以 `FEEDBACK_EVIDENCE` 将评分点、引文和候选等级提交独立复核。复核可以降低覆盖等级，结果缺失时使用规则。只有术语列表的回答由规则直接处理。规则与模型辅助评分分别保存版本，报告可标记混合评分。
+评分模型用 `pointId` 提交候选覆盖等级和答复原文证据。服务端先核对 ID 和连续原文，再以 `FEEDBACK_EVIDENCE` 将评分点、引文和候选等级提交独立复核。复核可以降低覆盖等级，结果缺失时使用规则。 题目相关性来自已复核的要点覆盖，职责、行动等要素由已通过复核的展开或量化引文推导。结构和语言使用原文分段、句子、重复和填充词等可复现特征。没有通过复核的要点时总分不超过 4 分，只有提及或覆盖较弱时五维最高 5 分。只有术语列表的回答由规则直接处理。规则与模型辅助评分分别保存版本，报告可标记混合评分。
 
 ## 8. 追问
 

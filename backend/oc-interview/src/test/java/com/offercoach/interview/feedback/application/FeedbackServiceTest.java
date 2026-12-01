@@ -30,6 +30,7 @@ import com.offercoach.interview.session.domain.InterviewAnswer;
 import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
 import com.offercoach.interview.support.JsonCodec;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -290,6 +291,48 @@ class FeedbackServiceTest {
                 .isLessThanOrEqualTo(2.5);
         assertThat(prepared.feedback().dimensions().get("depth").doubleValue()).isLessThanOrEqualTo(3.0);
         assertThat(prepared.feedback().dimensions().get("fit").doubleValue()).isLessThanOrEqualTo(3.0);
+    }
+
+    @Test
+    void modelLabelsCannotRaiseTheScoreOfASingleMention() {
+        String oneMention = AI_JSON.replace("\"EXPLAINED\"", "\"MISSING\"")
+                .replace("\"pointId\":\"p1\",\"status\":\"MISSING\"", "\"pointId\":\"p1\",\"status\":\"MENTIONED\"");
+        String inflated = oneMention.replace(":false", ":true").replace("\"PARTIAL\"", "\"CLEAR\"");
+        String conservative = oneMention
+                .replace(":true", ":false")
+                .replace("\"ON_TOPIC\"", "\"OFF_TOPIC\"")
+                .replace("\"PARTIAL\"", "\"NONE\"")
+                .replace("\"CLEAR\"", "\"POOR\"");
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(
+                        Optional.of(new AiProvider.AiResult(inflated, "mock", "fixed", 0, 0, 0)),
+                        Optional.of(new AiProvider.AiResult(conservative, "mock", "fixed", 0, 0, 0)));
+
+        var optimistic = service.prepare(42L, 5L).feedback();
+        var cautious = service.prepare(42L, 5L).feedback();
+
+        assertThat(optimistic.degraded()).isFalse();
+        assertThat(optimistic.evidence()).hasSize(1);
+        assertThat(optimistic.dimensions()).isEqualTo(cautious.dimensions());
+        assertThat(optimistic.dimensions().values())
+                .allSatisfy(score -> assertThat(score).isLessThanOrEqualTo(new BigDecimal("5.0")));
+    }
+
+    @Test
+    void allMissingPointsCannotGainCreditFromModelLabelsOrNarrative() {
+        String allMissing = AI_JSON.replace("\"EXPLAINED\"", "\"MISSING\"");
+        when(aiGateway.available()).thenReturn(true);
+        when(aiGateway.complete(eq(AiScene.FEEDBACK), anyString(), anyString()))
+                .thenReturn(Optional.of(new AiProvider.AiResult(allMissing, "mock", "fixed", 0, 0, 0)));
+
+        var feedback = service.prepare(42L, 5L).feedback();
+
+        assertThat(feedback.degraded()).isFalse();
+        assertThat(feedback.evidence()).isEmpty();
+        assertThat(feedback.strengths()).isEmpty();
+        assertThat(feedback.dimensions().values())
+                .allSatisfy(score -> assertThat(score).isLessThanOrEqualTo(new BigDecimal("4.0")));
     }
 
     @Test
