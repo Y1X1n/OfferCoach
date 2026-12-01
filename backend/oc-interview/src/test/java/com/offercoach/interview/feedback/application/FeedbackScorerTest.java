@@ -10,6 +10,25 @@ import org.junit.jupiter.api.Test;
 class FeedbackScorerTest {
 
     @Test
+    void clipsFallbackEvidenceWithoutAddingCharacters() {
+        String answer =
+                "Provenance, transfer records, escalation, secure and identify, discrepancy, escalation and accession registry.";
+        FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
+                answer,
+                "How would you resolve a mismatch in a museum collection's transfer records?",
+                List.of("Secure and identify", "Compare provenance and transfer records", "Escalate the discrepancy"),
+                List.of(),
+                false,
+                "DEPTH",
+                false));
+
+        assertThat(result.evidence()).isNotEmpty().allSatisfy(item -> {
+            assertThat(item.quote()).hasSize(90);
+            assertThat(answer).contains(item.quote());
+        });
+    }
+
+    @Test
     void projectQuestionGivesOwnershipAndResultFeedback() {
         FeedbackScorer.Result result = FeedbackScorer.score(new FeedbackScorer.Input(
                 "我在电商项目中负责订单模块，主导了缓存改造，把下单耗时从 800ms 降到 200ms，QPS 提升 3 倍。" + "团队一共 6 个人，我负责核心链路和压测。",
