@@ -8,6 +8,7 @@ public enum AiScene {
     JD_ANALYZE,
     JD_MATCH,
     QUESTION_GEN,
+    QUESTION_FOLLOW_UP,
     FEEDBACK,
     REPORT,
     ASR,

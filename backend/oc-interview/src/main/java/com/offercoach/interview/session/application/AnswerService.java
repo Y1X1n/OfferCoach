@@ -36,7 +36,7 @@ public class AnswerService {
     private static final long STREAM_TOKEN_TTL_SECONDS = 300L;
     private static final String INPUT_MODE_TEXT = "TEXT";
     private static final String INPUT_MODE_VOICE = "VOICE";
-    private static final int MAX_IDEMPOTENCY_KEY = 128;
+    private static final String OPERATION = "ANSWER";
 
     private final InterviewSessionRepository sessionRepository;
     private final InterviewQuestionRepository questionRepository;
@@ -44,6 +44,7 @@ public class AnswerService {
     private final InterviewProperties properties;
     private final StringRedisTemplate redisTemplate;
     private final ApplicationEventPublisher eventPublisher;
+    private final InterviewRequests requests;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AnswerService(
@@ -52,18 +53,18 @@ public class AnswerService {
             InterviewAnswerRepository answerRepository,
             InterviewProperties properties,
             StringRedisTemplate redisTemplate,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            InterviewRequests requests) {
         this.sessionRepository = sessionRepository;
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.properties = properties;
         this.redisTemplate = redisTemplate;
         this.eventPublisher = eventPublisher;
+        this.requests = requests;
     }
 
-    /**
-     * 提交回答；同一题重复提交返回 DUPLICATE_ANSWER 并指向已有回答。
-     */
+    /** 文本作答及其重放。 */
     @Transactional
     public Submitted submit(
             long userId,
@@ -73,50 +74,102 @@ public class AnswerService {
             Integer durationMs,
             String inputMode,
             String idempotencyKey) {
-        return submit(userId, sessionId, questionId, answerText, durationMs, inputMode, idempotencyKey, null, "NONE");
+        InterviewSession session = lockSession(userId, sessionId);
+        String text = answerText == null ? "" : answerText.strip();
+        String mode = inputMode == null || inputMode.isBlank()
+                ? INPUT_MODE_TEXT
+                : inputMode.strip().toUpperCase(Locale.ROOT);
+        var attempt = requests.begin(
+                userId,
+                sessionId,
+                OPERATION,
+                idempotencyKey,
+                "TEXT-API\n" + questionId + "\n" + durationMs + "\n" + mode + "\n" + text);
+        if (attempt.resultId() != null) {
+            return replay(session, attempt.resultId());
+        }
+        requireAnswerable(session, questionId);
+        if (!INPUT_MODE_TEXT.equals(mode) && !INPUT_MODE_VOICE.equals(mode)) {
+            throw new BizException(
+                    ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("inputMode", "仅支持 TEXT 或 VOICE")));
+        }
+        return persist(
+                session,
+                questionId,
+                text,
+                durationMs,
+                mode,
+                null,
+                INPUT_MODE_VOICE.equals(mode) ? "DONE" : "NONE",
+                attempt);
     }
 
-    /**
-     * 提交回答；语音作答时携带音频 key 与转写状态，其余校验与文本作答一致。
-     */
+    /** 语音请求先登记原始音频摘要，转写在事务外进行。 */
     @Transactional
-    public Submitted submit(
+    public VoiceRequest beginVoice(long userId, long sessionId, long questionId, String key, String payload) {
+        InterviewSession session = lockSession(userId, sessionId);
+        var attempt = requests.begin(userId, sessionId, OPERATION, key, "AUDIO-API\n" + questionId + "\n" + payload);
+        if (attempt.resultId() != null) {
+            return new VoiceRequest(attempt, replay(session, attempt.resultId()));
+        }
+        requireAnswerable(session, questionId);
+        return new VoiceRequest(attempt, null);
+    }
+
+    @Transactional
+    public Submitted submitVoice(
             long userId,
             long sessionId,
             long questionId,
-            String answerText,
+            String text,
             Integer durationMs,
-            String inputMode,
-            String idempotencyKey,
             String audioKey,
-            String asrStatus) {
-        InterviewSession session = sessionRepository
-                .findOwned(userId, sessionId)
+            InterviewRequests.Attempt attempt) {
+        InterviewSession session = lockSession(userId, sessionId);
+        requireAnswerable(session, questionId);
+        return persist(session, questionId, text, durationMs, INPUT_MODE_VOICE, audioKey, "DONE", attempt);
+    }
+
+    private InterviewSession lockSession(long userId, long sessionId) {
+        return sessionRepository
+                .findOwnedForUpdate(userId, sessionId)
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
+    }
+
+    private void requireAnswerable(InterviewSession session, long questionId) {
+        InterviewQuestion question = questionRepository
+                .findOwned(session.id(), questionId)
+                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("questionId", questionId)));
+        answerRepository.findByQuestionId(questionId).ifPresent(answer -> {
+            throw duplicate(answer.id());
+        });
         if (!SessionStatus.IN_PROGRESS.equals(session.status())) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", session.status()));
         }
-        // 锁定会话行后重读：并发作答（例如原题与追问同时提交）会各自推进 current_seq，
-        // 无锁时 1 → 3 跳过一题，前端看到的「当前题」与已答题错位。
-        if (!sessionRepository.lockForUpdate(sessionId)) {
-            throw new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId));
-        }
-        session = sessionRepository
-                .findOwned(userId, sessionId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
-        InterviewQuestion question = questionRepository
-                .findOwned(sessionId, questionId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("questionId", questionId)));
-        if (!question.isAnswerableAt(session.currentSeq())) {
+        if (!question.isAnswerableAt(session.currentSeq())
+                || question.isFollowUp() && questionRepository.hasOpenOriginals(session.id())) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NOT_CURRENT_QUESTION"));
         }
-        Optional<InterviewAnswer> existing = answerRepository.findByQuestionId(questionId);
-        if (existing.isPresent()) {
-            throw new BizException(
-                    ErrorCode.DUPLICATE_ANSWER,
-                    Map.of("answerId", Long.toString(existing.get().id())));
-        }
-        String text = answerText == null ? "" : answerText.strip();
+    }
+
+    private Submitted replay(InterviewSession session, long answerId) {
+        InterviewAnswer answer = loadOwned(session.userId(), session.id(), answerId);
+        return new Submitted(answer.id(), answer.status(), null, 0L);
+    }
+
+    private static BizException duplicate(long answerId) {
+        return new BizException(ErrorCode.DUPLICATE_ANSWER, Map.of("answerId", Long.toString(answerId)));
+    }
+
+    private Submitted persist(
+            InterviewSession session,
+            long questionId,
+            String text,
+            Integer durationMs,
+            String mode,
+            String audioKey,
+            String asrStatus,
+            InterviewRequests.Attempt attempt) {
         if (text.length() < properties.getMinAnswerLength() || text.length() > properties.getMaxAnswerLength()) {
             throw new BizException(
                     ErrorCode.VALIDATION_FAILED,
@@ -127,47 +180,26 @@ public class AnswerService {
                                     "回答长度需为 " + properties.getMinAnswerLength() + "-"
                                             + properties.getMaxAnswerLength())));
         }
-        // Locale.ROOT：土耳其语环境下 "voice".toUpperCase() 会得到 "VOİCE"，导致合法入参被拒。
-        String mode = inputMode == null || inputMode.isBlank()
-                ? INPUT_MODE_TEXT
-                : inputMode.strip().toUpperCase(Locale.ROOT);
-        if (!INPUT_MODE_TEXT.equals(mode) && !INPUT_MODE_VOICE.equals(mode)) {
-            throw new BizException(
-                    ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("inputMode", "仅支持 TEXT 或 VOICE")));
-        }
-        String normalizedAsrStatus = INPUT_MODE_VOICE.equals(mode) ? normalizeAsrStatus(asrStatus) : "NONE";
-        if (idempotencyKey != null && idempotencyKey.length() > MAX_IDEMPOTENCY_KEY) {
-            throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("Idempotency-Key", "过长")));
-        }
-
+        long userId = session.userId();
+        long sessionId = session.id();
         long answerId = answerRepository.insert(new InterviewAnswer(
-                0,
-                sessionId,
-                questionId,
-                userId,
-                mode,
-                text,
-                durationMs,
-                "SCORING",
-                null,
-                INPUT_MODE_VOICE.equals(mode) ? audioKey : null,
-                normalizedAsrStatus));
+                0, sessionId, questionId, userId, mode, text, durationMs, "SCORING", null, audioKey, asrStatus));
         if (answerId == 0) {
             Optional<InterviewAnswer> raced = answerRepository.findByQuestionId(questionId);
             if (raced.isPresent()) {
-                throw new BizException(
-                        ErrorCode.DUPLICATE_ANSWER,
-                        Map.of("answerId", Long.toString(raced.get().id())));
+                throw duplicate(raced.get().id());
             }
             throw new BizException(ErrorCode.STATE_CONFLICT);
         }
         if (!questionRepository.markAnswered(questionId)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "QUESTION_CLOSED"));
         }
-        if (!sessionRepository.advanceAfterAnswer(sessionId)) {
+        int nextSeq = questionRepository.nextOpenSeq(sessionId, session.questionCount() + 1);
+        if (!sessionRepository.advanceQuestion(sessionId, nextSeq, true)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "STATE_CHANGED"));
         }
-        questionRepository.markAsked(sessionId, Math.min(session.currentSeq() + 1, session.questionCount()));
+        questionRepository.markAsked(sessionId, nextSeq);
+        requests.complete(attempt, answerId);
 
         String token = newToken();
         try {
@@ -216,16 +248,7 @@ public class AnswerService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(random);
     }
 
-    private static String normalizeAsrStatus(String asrStatus) {
-        if (asrStatus == null || asrStatus.isBlank()) {
-            return "DONE";
-        }
-        String value = asrStatus.strip().toUpperCase(Locale.ROOT);
-        return switch (value) {
-            case "PENDING", "DONE", "FAILED" -> value;
-            default -> "DONE";
-        };
-    }
+    public record VoiceRequest(InterviewRequests.Attempt attempt, Submitted replay) {}
 
     public record Submitted(long answerId, String status, String token, long expiresIn) {}
 

@@ -6,12 +6,6 @@ import com.offercoach.ai.tools.gateway.AiToolGateway;
 import com.offercoach.common.error.BizException;
 import com.offercoach.common.error.ErrorCode;
 import com.offercoach.common.trace.TraceContext;
-import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
-import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
-import com.offercoach.interview.session.application.port.InterviewSessionRepository;
-import com.offercoach.interview.session.domain.InterviewQuestion;
-import com.offercoach.interview.session.domain.InterviewSession;
-import com.offercoach.interview.session.domain.SessionStatus;
 import com.offercoach.interview.storage.FileStorage;
 import java.io.IOException;
 import java.util.Locale;
@@ -39,25 +33,19 @@ public class VoiceAnswerService {
     private static final byte[] OGG_OPUS = {'O', 'g', 'g', 'S'};
 
     private final AnswerService answerService;
-    private final InterviewSessionRepository sessionRepository;
-    private final InterviewQuestionRepository questionRepository;
-    private final InterviewAnswerRepository answerRepository;
     private final FileStorage fileStorage;
+    private final InterviewRequests requests;
     private final AiToolGateway toolGateway;
 
     public VoiceAnswerService(
             AnswerService answerService,
-            InterviewSessionRepository sessionRepository,
-            InterviewQuestionRepository questionRepository,
-            InterviewAnswerRepository answerRepository,
             FileStorage fileStorage,
-            AiToolGateway toolGateway) {
+            AiToolGateway toolGateway,
+            InterviewRequests requests) {
         this.answerService = answerService;
-        this.sessionRepository = sessionRepository;
-        this.questionRepository = questionRepository;
-        this.answerRepository = answerRepository;
         this.fileStorage = fileStorage;
         this.toolGateway = toolGateway;
+        this.requests = requests;
     }
 
     /**
@@ -79,23 +67,6 @@ public class VoiceAnswerService {
         if (durationMs != null && durationMs > MAX_DURATION_MS) {
             throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("durationMs", "录音不得超过 120 秒")));
         }
-        // 先校验会话/题目状态再做 ASR：避免在已结束或已作答的题上产生上游费用。
-        InterviewSession session = sessionRepository
-                .findOwned(userId, sessionId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
-        if (!SessionStatus.IN_PROGRESS.equals(session.status())) {
-            throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", session.status()));
-        }
-        InterviewQuestion question = questionRepository
-                .findOwned(sessionId, questionId)
-                .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("questionId", questionId)));
-        if (!question.isAnswerableAt(session.currentSeq())) {
-            throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NOT_CURRENT_QUESTION"));
-        }
-        if (answerRepository.findByQuestionId(question.id()).isPresent()) {
-            throw new BizException(ErrorCode.DUPLICATE_ANSWER, Map.of("questionId", questionId));
-        }
-
         byte[] audio;
         try {
             audio = file.getBytes();
@@ -106,6 +77,37 @@ public class VoiceAnswerService {
         String contentType = normalizeContentType(file.getContentType());
         String fileName = "answer-" + questionId + "." + AUDIO_EXT_WAV;
 
+        var request = answerService.beginVoice(
+                userId,
+                sessionId,
+                questionId,
+                idempotencyKey,
+                durationMs + "\n" + contentType + "\n" + InterviewRequests.digest(audio));
+        if (request.replay() != null) {
+            return request.replay();
+        }
+        try {
+            return transcribeAndSubmit(
+                    userId, sessionId, questionId, durationMs, audio, contentType, fileName, request.attempt());
+        } catch (RuntimeException exception) {
+            try {
+                requests.release(request.attempt());
+            } catch (RuntimeException releaseFailure) {
+                exception.addSuppressed(releaseFailure);
+            }
+            throw exception;
+        }
+    }
+
+    private AnswerService.Submitted transcribeAndSubmit(
+            long userId,
+            long sessionId,
+            long questionId,
+            Integer durationMs,
+            byte[] audio,
+            String contentType,
+            String fileName,
+            InterviewRequests.Attempt attempt) {
         ToolDtos.AsrResult transcribed;
         TraceContext.putSessionId(sessionId);
         try {
@@ -129,8 +131,7 @@ public class VoiceAnswerService {
         fileStorage.store(audioKey, audio);
         try {
             Integer effectiveDuration = transcribed.durationMs() != null ? transcribed.durationMs() : durationMs;
-            return answerService.submit(
-                    userId, sessionId, questionId, text, effectiveDuration, "VOICE", idempotencyKey, audioKey, "DONE");
+            return answerService.submitVoice(userId, sessionId, questionId, text, effectiveDuration, audioKey, attempt);
         } catch (RuntimeException exception) {
             fileStorage.delete(audioKey);
             throw exception;

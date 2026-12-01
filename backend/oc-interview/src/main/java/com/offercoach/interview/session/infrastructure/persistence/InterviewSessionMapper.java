@@ -163,7 +163,7 @@ public interface InterviewSessionMapper {
             """
             UPDATE interview_session
             SET status = 'COMPLETED', total_score = #{totalScore}, updated_at = now()
-            WHERE id = #{id} AND status = 'REPORT_GENERATING'
+            WHERE id = #{id} AND status IN ('REPORT_GENERATING', 'COMPLETED', 'REPORT_FAILED')
             """)
     int complete(@Param("id") long id, @Param("totalScore") BigDecimal totalScore);
 
@@ -209,27 +209,6 @@ public interface InterviewSessionMapper {
             WHERE id = #{id} AND status = 'IN_PROGRESS'
             """)
     int incrementQuestionCount(@Param("id") long id);
-
-    @Update(
-            """
-            UPDATE interview_session
-            SET answered_count = answered_count + 1,
-                current_seq = LEAST(current_seq + 1, question_count + 1),
-                last_active_at = now(),
-                updated_at = now()
-            WHERE id = #{id} AND status = 'IN_PROGRESS'
-            """)
-    int advanceAfterAnswer(@Param("id") long id);
-
-    @Update(
-            """
-            UPDATE interview_session
-            SET current_seq = LEAST(current_seq + 1, question_count + 1),
-                last_active_at = now(),
-                updated_at = now()
-            WHERE id = #{id} AND status = 'IN_PROGRESS'
-            """)
-    int advanceAfterSkip(@Param("id") long id);
 
     @Update(
             """

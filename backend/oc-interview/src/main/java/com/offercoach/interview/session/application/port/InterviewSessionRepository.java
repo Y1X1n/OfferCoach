@@ -69,10 +69,6 @@ public interface InterviewSessionRepository {
      */
     boolean lockForUpdate(long id);
 
-    boolean advanceAfterAnswer(long id);
-
-    boolean advanceAfterSkip(long id);
-
     boolean advanceQuestion(long id, int nextSeq, boolean answered);
 
     List<InterviewSession> findIdle(OffsetDateTime cutoff, int limit);

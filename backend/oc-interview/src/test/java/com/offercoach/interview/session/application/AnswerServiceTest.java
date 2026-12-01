@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.offercoach.interview.config.InterviewProperties;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
+import com.offercoach.interview.session.application.port.InterviewRequestRepository;
 import com.offercoach.interview.session.application.port.InterviewSessionRepository;
 import com.offercoach.interview.session.domain.InterviewAnswer;
 import com.offercoach.interview.session.domain.InterviewQuestion;
@@ -57,13 +58,13 @@ class AnswerServiceTest {
         redisTemplate = mock(StringRedisTemplate.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
-        when(sessionRepository.findOwned(USER_ID, SESSION_ID)).thenReturn(Optional.of(session()));
-        when(sessionRepository.lockForUpdate(SESSION_ID)).thenReturn(true);
+        when(sessionRepository.findOwnedForUpdate(USER_ID, SESSION_ID)).thenReturn(Optional.of(session()));
         when(questionRepository.findOwned(SESSION_ID, QUESTION_ID)).thenReturn(Optional.of(question()));
         when(answerRepository.findByQuestionId(QUESTION_ID)).thenReturn(Optional.empty());
         when(answerRepository.insert(any())).thenReturn(11L);
         when(questionRepository.markAnswered(QUESTION_ID)).thenReturn(true);
-        when(sessionRepository.advanceAfterAnswer(SESSION_ID)).thenReturn(true);
+        when(questionRepository.nextOpenSeq(SESSION_ID, 4)).thenReturn(2);
+        when(sessionRepository.advanceQuestion(SESSION_ID, 2, true)).thenReturn(true);
 
         service = new AnswerService(
                 sessionRepository,
@@ -71,7 +72,8 @@ class AnswerServiceTest {
                 answerRepository,
                 new InterviewProperties(),
                 redisTemplate,
-                eventPublisher);
+                eventPublisher,
+                new InterviewRequests(mock(InterviewRequestRepository.class)));
     }
 
     @Test

@@ -48,5 +48,6 @@ public interface InterviewQuestionRepository {
             String text,
             List<String> referencePoints,
             String whyThisQuestion,
-            long parentQuestionId);
+            long parentQuestionId,
+            String retrievalJson);
 }

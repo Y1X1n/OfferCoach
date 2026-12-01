@@ -26,10 +26,7 @@ public record InterviewQuestion(
         return SOURCE_FOLLOW_UP.equals(source);
     }
 
-    /**
-     * 追问追加在题尾，但用户是在当前原题后立即回答，不能受 currentSeq 顺序门禁限制。
-     */
     public boolean isAnswerableAt(int currentSeq) {
-        return seq <= currentSeq || isFollowUp();
+        return seq == currentSeq && ("PENDING".equals(status) || "ASKED".equals(status));
     }
 }
