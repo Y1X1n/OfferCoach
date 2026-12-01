@@ -606,6 +606,8 @@ data: {"ts":"2026-11-07T09:40:10Z"}
 }
 ```
 
+会话详情包含 `canFollowUp` 和 `remainingFollowUps`。题目项的 `followUpParent` 表示该题已有可继续追问的回答。
+
 会话为 `FAILED` 或 `ABANDONED` 时，详情的 `quotaRefunded` 表示该场的返还是否已入账。其他状态可省略此字段或返回 `null`。
 
 `GET /interviews/{id}/questions` 在 `CREATED` 或 `PREPARING` 时返回空列表。发布后按序返回当前待答题和已答、已跳过题，`FAILED` 或 `ABANDONED` 时返回 `409 STATE_CONFLICT`。

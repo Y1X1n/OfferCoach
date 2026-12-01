@@ -114,10 +114,12 @@ describe('requestFollowUp', () => {
     )
     const timeoutSpy = vi.spyOn(window, 'setTimeout')
 
-    await requestFollowUp('146', '248', 150_000)
+    await requestFollowUp('146', '248', 'follow-up-request', 150_000)
 
     expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 150_000)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/interviews/146/questions/248/follow-up')
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+    expect(headers.get('Idempotency-Key')).toBe('follow-up-request')
     timeoutSpy.mockRestore()
   })
 })

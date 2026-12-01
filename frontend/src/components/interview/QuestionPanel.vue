@@ -130,7 +130,7 @@ const difficultyVariant = computed(() => difficultyVariants[props.question.diffi
           v-else-if="question.status === 'SKIPPED'"
           variant="warning"
           title="本题已跳过"
-          description="跳过题按 0 分计入报告；你仍可补答后提交。"
+          description="此题按 0 分计入整场成绩。"
         />
 
         <slot />

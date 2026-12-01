@@ -407,6 +407,11 @@ public class InterviewSessionService {
         if (SessionStatus.FAILED.equals(session.status()) || SessionStatus.ABANDONED.equals(session.status())) {
             quotaRefunded = quotaService.hasRefund(session.userId(), refundKey(session.id()));
         }
+        boolean inProgress = SessionStatus.IN_PROGRESS.equals(session.status());
+        int remainingFollowUps = inProgress
+                ? (int) Math.max(0, FollowUpService.MAX_FOLLOW_UPS - questionRepository.countFollowUps(session.id()))
+                : 0;
+        boolean canFollowUp = remainingFollowUps > 0 && !questionRepository.hasOpenOriginals(session.id());
         return new SessionView(
                 session.id(),
                 session.status(),
@@ -424,7 +429,9 @@ public class InterviewSessionService {
                 session.startedAt(),
                 session.lastActiveAt(),
                 session.createdAt(),
-                quotaRefunded);
+                quotaRefunded,
+                canFollowUp,
+                remainingFollowUps);
     }
 
     static SessionSummary toSummary(InterviewSession session) {
@@ -454,7 +461,11 @@ public class InterviewSessionService {
                 question.whyThisQuestion(),
                 answer == null ? null : answer.answerText(),
                 answer == null ? null : answer.durationMs(),
-                answer == null ? null : Long.toString(answer.id()));
+                answer == null ? null : Long.toString(answer.id()),
+                answer != null
+                        && !"REJECTED".equals(answer.status())
+                        && answer.answerText() != null
+                        && !answer.answerText().isBlank());
     }
 
     private SessionCreated replay(
@@ -589,7 +600,9 @@ public class InterviewSessionService {
             OffsetDateTime startedAt,
             OffsetDateTime lastActiveAt,
             OffsetDateTime createdAt,
-            Boolean quotaRefunded) {}
+            Boolean quotaRefunded,
+            boolean canFollowUp,
+            int remainingFollowUps) {}
 
     public record QuestionView(
             long id,
@@ -603,5 +616,6 @@ public class InterviewSessionService {
             String whyThisQuestion,
             String answerText,
             Integer durationMs,
-            String answerId) {}
+            String answerId,
+            boolean followUpParent) {}
 }

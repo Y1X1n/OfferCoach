@@ -114,7 +114,7 @@ const poller = usePolling(async () => {
 }, 2000)
 
 function goNext(): void {
-  // 追问 seq 位于题尾；回答完追问后优先回到仍未作答的原题，避免提前结束。
+  // 列表按服务端顺序返回，优先打开当前待答题。
   const isOpen = (question: (typeof questions.value)[number]): boolean =>
     question.id !== currentQuestionId.value &&
     question.status !== 'ANSWERED' &&
@@ -435,7 +435,7 @@ onBeforeRouteLeave(() => {
       <Dialog
         v-model:open="endDialogOpen"
         title="结束本场面试？"
-        description="结束后将根据已作答题目生成报告，未作答题目视为跳过。"
+        description="结束后将生成报告，尚未作答的题目会标记为「未作答」。"
       >
         <div class="space-y-3">
           <div class="grid grid-cols-3 gap-2 text-center">
@@ -459,7 +459,7 @@ onBeforeRouteLeave(() => {
             description="当前没有可评分的回答，暂时无法生成报告。"
           />
           <p class="text-xs leading-5 text-text-muted">
-            未作答题目按跳过计入报告（0 分）；生成后可在报告页查看逐题评分与改进建议。
+            未作答题目按 0 分计入整场成绩。报告生成后可以查看逐题分数与改进建议。
           </p>
         </div>
         <template #footer>

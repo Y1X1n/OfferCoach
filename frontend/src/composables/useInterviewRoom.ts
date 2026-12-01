@@ -56,7 +56,8 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
   const feedbackRef = ref<HTMLElement | null>(null)
   const feedbackByQuestion = reactive<Record<string, Feedback>>({})
   const answerIds = reactive<Record<string, string>>({})
-  const submitKeys = new Map<string, string>()
+  const answerAttempts = new Map<string, { payload: string | Blob; key: string; durationMs: number }>()
+  const followUpKeys = new Map<string, string>()
   const durations = reactive<Record<string, number>>({})
   const voiceTranscribing = ref(false)
   const followUpLoading = ref(false)
@@ -93,15 +94,16 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       status.value === 'FINISHED' ||
       status.value === 'COMPLETED' ||
       status.value === 'REPORT_GENERATING' ||
+      status.value === 'REPORT_FAILED' ||
       status.value === 'ABANDONED',
   )
   const isCompleted = computed(
-    () => status.value === 'COMPLETED' || status.value === 'REPORT_GENERATING',
+    () => status.value === 'COMPLETED' || status.value === 'REPORT_GENERATING' || status.value === 'REPORT_FAILED',
   )
   const completedReportId = computed(() => session.value?.reportId ?? null)
 
   const totalQuestions = computed(() => {
-    const configured = session.value?.config.questionCount ?? 0
+    const configured = session.value?.progress?.total ?? session.value?.config.questionCount ?? 0
     return configured > 0 ? configured : questions.value.length
   })
   const answeredCount = computed(
@@ -134,33 +136,29 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
   })
 
   const trimmedLength = computed(() => answerText.value.trim().length)
+  const canActOnCurrent = computed(() =>
+    isSessionActive.value &&
+    currentQuestion.value !== null &&
+    currentQuestion.value.seq === session.value?.currentSeq &&
+    (currentStatus.value === 'PENDING' || currentStatus.value === 'ASKED'),
+  )
   const canSubmit = computed(
-    () =>
-      isSessionActive.value && !isAnswered.value && trimmedLength.value >= 10 && !submitting.value,
+    () => canActOnCurrent.value && trimmedLength.value >= 10 && !submitting.value,
   )
   const canAdvance = computed(
     () => isAnswered.value && (streamState.value === 'done' || streamState.value === 'error'),
   )
-  /**
-   * 追问只在本场已无未答原题时开放：追问 seq 在题尾，
-   * 原题未答完时服务端会按顺序门禁拒绝，前端不再引导用户走进该路径。
-   */
   const canFollowUp = computed(
     () =>
-      isAnswered.value &&
-      streamState.value === 'done' &&
       !followUpLoading.value &&
-      questions.value.every(
-        (question) => question.status === 'ANSWERED' || question.status === 'SKIPPED',
-      ),
+      (followUpKeys.has(currentQuestionId.value) ||
+        (currentQuestion.value?.followUpParent === true &&
+          session.value?.canFollowUp === true &&
+          (session.value.remainingFollowUps ?? 0) > 0)),
   )
   const timerVisible = computed(
     () =>
-      isSessionActive.value &&
-      !isAnswered.value &&
-      currentStatus.value !== 'SKIPPED' &&
-      currentQuestion.value !== null &&
-      remaining.value > 0,
+      canActOnCurrent.value && remaining.value > 0,
   )
 
   function formatDuration(seconds: number): string {
@@ -332,7 +330,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
 
   function startTimer(): void {
     clearTimer()
-    if (!isSessionActive.value) return
+    if (!canActOnCurrent.value) return
     const question = currentQuestion.value
     if (!question) return
     const now = Date.now()
@@ -536,11 +534,13 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       if (!feedbackByQuestion[question.id]) await loadFeedback(question.id)
       return
     }
+    if (!canActOnCurrent.value) return
     const text = answerText.value.trim()
     if (text.length < 10) {
       toast('回答至少 10 个字才能提交', 'warning')
       return
     }
+    const attempt = answerAttempt(question.id, text, Math.max(0, Date.now() - questionStartedAt.value))
     await persistAnswer(
       question,
       () =>
@@ -549,12 +549,12 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
           {
             questionId: question.id,
             answerText: text,
-            durationMs: Math.max(0, Date.now() - questionStartedAt.value),
+            durationMs: attempt.durationMs,
             inputMode: 'TEXT',
           },
-          submitKeyOf(question.id),
+          attempt.key,
         ),
-      Math.max(0, Date.now() - questionStartedAt.value),
+      attempt.durationMs,
     )
   }
 
@@ -568,7 +568,8 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       toast('本场面试未在进行中，无法提交', 'warning')
       return false
     }
-    if (isAnswered.value) return false
+    if (!canActOnCurrent.value) return false
+    const attempt = answerAttempt(question.id, audio, durationMs)
     voiceTranscribing.value = true
     try {
       const success = await persistAnswer(
@@ -576,8 +577,8 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
         () =>
           interviewsApi.submitVoiceAnswer(
             sessionKey(),
-            { questionId: question.id, file: audio, durationMs },
-            submitKeyOf(question.id),
+            { questionId: question.id, file: audio, durationMs: attempt.durationMs },
+            attempt.key,
           ),
         durationMs,
       )
@@ -587,10 +588,12 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
     }
   }
 
-  function submitKeyOf(questionId: string): string {
-    const key = submitKeys.get(questionId) ?? createRequestId()
-    submitKeys.set(questionId, key)
-    return key
+  function answerAttempt(questionId: string, payload: string | Blob, durationMs: number) {
+    const previous = answerAttempts.get(questionId)
+    if (previous?.payload === payload) return previous
+    const attempt = { payload, key: createRequestId(), durationMs }
+    answerAttempts.set(questionId, attempt)
+    return attempt
   }
 
   /**
@@ -609,7 +612,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       answerIds[question.id] = result.answerId
       durations[question.id] = durationMs
       question.status = 'ANSWERED'
-      submitKeys.delete(question.id)
+      answerAttempts.delete(question.id)
       clearTimerState(question.id)
       clearDraft(question.id)
       // 后端异步生成反馈；前端轮询结果，完成后一次性展示。
@@ -629,6 +632,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
         const existing = typeof cause.details.answerId === 'string' ? cause.details.answerId : ''
         question.status = 'ANSWERED'
         if (existing) answerIds[question.id] = existing
+        answerAttempts.delete(question.id)
         clearDraft(question.id)
         toast('本题已提交，已加载已有反馈', 'info')
         await loadFeedback(question.id)
@@ -637,6 +641,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
           streamError.value = ''
         }
       } else if (cause instanceof ApiError && cause.code === 'ASR_FAILED') {
+        answerAttempts.delete(question.id)
         toast('语音转写失败，请改用文字作答', 'error')
       } else {
         toast(errorMessage(cause, '提交失败，请稍后重试'), 'error')
@@ -655,7 +660,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
       toast('本题已提交，无法跳过', 'warning')
       return
     }
-    if (question.status === 'SKIPPED') return
+    if (!canActOnCurrent.value) return
 
     flushDraft()
     clearTimer()
@@ -698,36 +703,26 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
   async function requestFollowUp(): Promise<void> {
     const question = currentQuestion.value
     if (!question || followUpLoading.value) return
-    if (!isAnswered.value || streamState.value !== 'done') {
-      toast('请等待本题反馈完成后再追问', 'warning')
-      return
-    }
+    if (!canFollowUp.value) return
+    const key = followUpKeys.get(question.id) ?? createRequestId()
+    followUpKeys.set(question.id, key)
     followUpLoading.value = true
     followUpError.value = ''
     try {
-      const followUp = await interviewsApi.requestFollowUp(
-        sessionKey(),
-        question.id,
-        AI_SYNC_TIMEOUT_MS,
-      )
-      questions.value.push({
-        id: followUp.id,
-        seq: followUp.seq,
-        text: followUp.text,
-        dimension: followUp.dimension,
-        difficulty: followUp.difficulty,
-        referencePoints: followUp.referencePoints,
-        whyThisQuestion: '',
-        status: 'PENDING',
-        source: 'FOLLOW_UP',
-      })
-      if (session.value) {
-        session.value.config.questionCount += 1
-        session.value.questionCount = (session.value.questionCount ?? 0) + 1
-      }
-      currentIndex.value = questions.value.length - 1
+      await interviewsApi.requestFollowUp(sessionKey(), question.id, key, AI_SYNC_TIMEOUT_MS)
+      followUpKeys.delete(question.id)
+      await reload(false, true)
       toast('已生成追问', 'success', '追问计入本场题量，不额外扣额度')
     } catch (cause) {
+      if (
+        cause instanceof ApiError &&
+        cause.status >= 400 && cause.status < 500 &&
+        cause.status !== 408 && cause.status !== 429 &&
+        cause.details.retryable !== true
+      ) {
+        followUpKeys.delete(question.id)
+        void reload(true, true)
+      }
       followUpError.value = errorMessage(cause, '追问生成失败')
       toast('追问生成失败', 'error', followUpError.value)
     } finally {
@@ -765,7 +760,7 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
     try {
       await interviewsApi.resumeInterview(sessionKey())
       if (session.value) session.value.status = 'IN_PROGRESS'
-      startTimer()
+      await reload(true, true)
       toast('已恢复面试', 'success')
     } catch (cause) {
       toast(errorMessage(cause, '恢复失败，请稍后重试'), 'error')

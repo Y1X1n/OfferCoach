@@ -412,7 +412,9 @@ public class InterviewController {
                 timestamp(view.startedAt()),
                 timestamp(view.lastActiveAt()),
                 timestamp(view.createdAt()),
-                view.quotaRefunded());
+                view.quotaRefunded(),
+                view.canFollowUp(),
+                view.remainingFollowUps());
     }
 
     private static QuestionItemResponse toQuestion(InterviewSessionService.QuestionView view) {
@@ -428,7 +430,8 @@ public class InterviewController {
                 view.whyThisQuestion(),
                 view.answerText(),
                 view.durationMs(),
-                view.answerId());
+                view.answerId(),
+                view.followUpParent());
     }
 
     private static FeedbackResponse toFeedback(AnswerFeedback feedback) {
