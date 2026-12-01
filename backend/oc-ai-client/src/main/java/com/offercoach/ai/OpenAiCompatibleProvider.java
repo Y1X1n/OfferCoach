@@ -189,22 +189,22 @@ public class OpenAiCompatibleProvider implements AiProvider {
             HttpResponse<String> response = httpClient.send(
                     request(settings, model, systemPrompt, userPrompt, false, maxTokens, PROBE_TEMPERATURE, timeout),
                     HttpResponse.BodyHandlers.ofString());
-            requireSuccess(response.statusCode(), response.body(), permit);
+            requireSuccess(response.statusCode(), permit);
             JsonNode root = objectMapper.readTree(response.body());
             String text = requireContent(root, permit);
             int tokensIn = root.path("usage").path("prompt_tokens").asInt(estimateTokens(systemPrompt + userPrompt));
             int tokensOut = root.path("usage").path("completion_tokens").asInt(estimateTokens(text));
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000;
-            return new AiResult(text, PROVIDER, model, tokensIn, tokensOut, latencyMs);
+            return new AiResult(text, PROVIDER, root.path("model").asText(model), tokensIn, tokensOut, latencyMs);
         } catch (JacksonException ex) {
             // Jackson 3 的解析异常不再继承 IOException；调用方只认 AiUnavailableException 做降级。
             throw new AiUnavailableException("AI 响应解析失败", ex);
         } catch (IOException ex) {
             permit.failure();
-            throw new AiUnavailableException("AI 请求失败", ex);
+            throw new AiUnavailableException("AI 请求失败", ex, true);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new AiUnavailableException("AI 请求被中断", ex);
+            throw new AiUnavailableException("AI 请求被中断", ex, true);
         }
     }
 
@@ -228,22 +228,22 @@ public class OpenAiCompatibleProvider implements AiProvider {
                             settings.temperature(),
                             timeout),
                     HttpResponse.BodyHandlers.ofString());
-            requireSuccess(response.statusCode(), response.body(), permit);
+            requireSuccess(response.statusCode(), permit);
             JsonNode root = objectMapper.readTree(response.body());
             String text = requireContent(root, permit);
             int tokensIn = root.path("usage").path("prompt_tokens").asInt(estimateTokens(systemPrompt + userPrompt));
             int tokensOut = root.path("usage").path("completion_tokens").asInt(estimateTokens(text));
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000;
-            return new AiResult(text, PROVIDER, model, tokensIn, tokensOut, latencyMs);
+            return new AiResult(text, PROVIDER, root.path("model").asText(model), tokensIn, tokensOut, latencyMs);
         } catch (JacksonException ex) {
             // Jackson 3 的解析异常不再继承 IOException；调用方只认 AiUnavailableException 做降级。
             throw new AiUnavailableException("AI 响应解析失败", ex);
         } catch (IOException ex) {
             permit.failure();
-            throw new AiUnavailableException("AI 请求失败", ex);
+            throw new AiUnavailableException("AI 请求失败", ex, true);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new AiUnavailableException("AI 请求被中断", ex);
+            throw new AiUnavailableException("AI 请求被中断", ex, true);
         }
     }
 
@@ -305,6 +305,9 @@ public class OpenAiCompatibleProvider implements AiProvider {
         } catch (IllegalArgumentException exception) {
             throw new AiUnavailableException("AI baseUrl 不合法", exception);
         }
+        if ("api.deepseek.com".equalsIgnoreCase(uri.getHost()) && "deepseek-flash".equals(model)) {
+            body.putObject("thinking").put("type", "disabled");
+        }
         return HttpRequest.newBuilder()
                 .uri(uri)
                 .timeout(timeout)
@@ -326,6 +329,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
     private static String modelOf(AiRuntimeSettings settings, AiScene scene) {
         return switch (scene) {
             case RESUME_PARSE, JD_ANALYZE, JD_MATCH -> settings.smallModel();
+            case QUESTION_GEN, QUESTION_FOLLOW_UP -> settings.model();
             default -> settings.model();
         };
     }
@@ -334,15 +338,15 @@ public class OpenAiCompatibleProvider implements AiProvider {
      * 非 2xx 一律抛 {@link AiUnavailableException}。只有 5xx / 429 计入熔断：
      * 4xx 通常是请求本身有问题（Prompt 过长、参数不合法），重试或熔断都无济于事。
      */
-    private void requireSuccess(int status, String body, AiCallGuard.Permit permit) {
+    private void requireSuccess(int status, AiCallGuard.Permit permit) {
         if (status >= 200 && status < 300) {
             return;
         }
-        log.warn("AI 供应商返回非 2xx：status={} body={}", status, truncate(body));
+        log.warn("AI 供应商返回非 2xx：status={}", status);
         if (status >= 500 || status == 429) {
             permit.failure();
         }
-        throw new AiUnavailableException("AI 供应商返回 " + status);
+        throw new AiUnavailableException("AI 供应商返回 " + status, null, status >= 500 || status == 429);
     }
 
     private static void readAndDiscard(InputStream input) {
@@ -355,13 +359,6 @@ public class OpenAiCompatibleProvider implements AiProvider {
 
     private static int estimateTokens(String text) {
         return text == null ? 0 : Math.max(1, text.length() / 2);
-    }
-
-    private static String truncate(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.length() <= 300 ? value : value.substring(0, 300);
     }
 
     private static String trimTrailingSlash(String value) {

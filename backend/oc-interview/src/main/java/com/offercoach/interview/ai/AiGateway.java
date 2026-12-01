@@ -38,12 +38,20 @@ public class AiGateway {
     }
 
     public Optional<AiProvider.AiResult> complete(AiScene scene, String systemPrompt, String userPrompt) {
+        return completeForJob(scene, systemPrompt, userPrompt, false);
+    }
+
+    public Optional<AiProvider.AiResult> completeForJob(
+            AiScene scene, String systemPrompt, String userPrompt, boolean retryTransient) {
         if (!available()) {
             return Optional.empty();
         }
         try {
             return Optional.of(provider.complete(scene, systemPrompt, userPrompt));
         } catch (AiUnavailableException ex) {
+            if (retryTransient && ex.retryable()) {
+                throw ex;
+            }
             log.warn("AI 调用失败，降级处理：scene={} reason={}", scene, ex.getMessage());
             return Optional.empty();
         }

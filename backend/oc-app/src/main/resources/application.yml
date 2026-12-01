@@ -130,8 +130,8 @@ oc:
     enabled: ${AI_ENABLED:false}
     base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}
     api-key: ${AI_API_KEY:}
-    model: ${AI_MODEL:deepseek-chat}
-    small-model: ${AI_SMALL_MODEL:deepseek-chat}
+    model: ${AI_MODEL:deepseek-flash}
+    small-model: ${AI_SMALL_MODEL:deepseek-flash}
     timeout: ${AI_TIMEOUT:60s}
     # 单次调用最大输出 tokens。推理模型会把 reasoning 计入输出预算：默认 1800 会让
     # 结构化 JSON 被截断、评分静默降级为规则文案；这类模型请调到 8192。

@@ -65,7 +65,7 @@ public class AiCallGuard {
             throw new AiUnavailableException("AI 调用等待名额被中断", exception);
         }
         if (!acquired) {
-            throw new AiUnavailableException("AI 并发已满（上限 " + maxConcurrentCalls + "），降级处理");
+            throw new AiUnavailableException("AI 并发已满（上限 " + maxConcurrentCalls + "）", null, true);
         }
         // 等名额期间可能刚好熔断：二次确认，避免放行一次注定失败的调用。
         try {
@@ -95,7 +95,7 @@ public class AiCallGuard {
             throw new AiUnavailableException("AI 调用等待名额被中断", exception);
         }
         if (!acquired) {
-            throw new AiUnavailableException("AI 并发已满（上限 " + maxConcurrentCalls + "），降级处理");
+            throw new AiUnavailableException("AI 并发已满（上限 " + maxConcurrentCalls + "）", null, true);
         }
         return new Permit(true);
     }

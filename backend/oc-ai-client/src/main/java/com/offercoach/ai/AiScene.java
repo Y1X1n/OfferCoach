@@ -10,6 +10,7 @@ public enum AiScene {
     QUESTION_GEN,
     QUESTION_FOLLOW_UP,
     FEEDBACK,
+    FEEDBACK_EVIDENCE,
     REPORT,
     ASR,
     TTS,

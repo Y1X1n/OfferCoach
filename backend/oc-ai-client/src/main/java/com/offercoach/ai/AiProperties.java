@@ -19,9 +19,9 @@ public class AiProperties {
 
     private String apiKey = "";
 
-    private String model = "deepseek-chat";
+    private String model = "deepseek-flash";
 
-    private String smallModel = "deepseek-chat";
+    private String smallModel = "deepseek-flash";
 
     private Duration timeout = Duration.ofSeconds(60);
 
