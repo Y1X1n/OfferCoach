@@ -2,6 +2,7 @@ package com.offercoach.interview.feedback.application;
 
 import com.offercoach.ai.AiProvider;
 import com.offercoach.ai.AiScene;
+import com.offercoach.ai.AiUnavailableException;
 import com.offercoach.common.error.BizException;
 import com.offercoach.common.error.ErrorCode;
 import com.offercoach.identity.application.quota.QuotaService;
@@ -12,6 +13,7 @@ import com.offercoach.interview.feedback.domain.AnswerFeedback;
 import com.offercoach.interview.feedback.domain.FeedbackEvidence;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
 import com.offercoach.interview.session.application.QuestionContextBuilder;
@@ -22,6 +24,7 @@ import com.offercoach.interview.session.application.port.InterviewSessionReposit
 import com.offercoach.interview.session.domain.InterviewAnswer;
 import com.offercoach.interview.session.domain.InterviewQuestion;
 import com.offercoach.interview.session.domain.InterviewSession;
+import com.offercoach.interview.session.domain.SessionStatus;
 import com.offercoach.interview.support.JsonCodec;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -133,6 +136,7 @@ public class FeedbackService {
     private final InterviewQuestionRepository questionRepository;
     private final InterviewAnswerRepository answerRepository;
     private final AnswerFeedbackRepository feedbackRepository;
+    private final InterviewJobs jobs;
     private final ResumeRepository resumeRepository;
     private final JobDescriptionRepository jdRepository;
     private final QuestionContextBuilder contextBuilder;
@@ -147,6 +151,7 @@ public class FeedbackService {
             InterviewQuestionRepository questionRepository,
             InterviewAnswerRepository answerRepository,
             AnswerFeedbackRepository feedbackRepository,
+            InterviewJobs jobs,
             ResumeRepository resumeRepository,
             JobDescriptionRepository jdRepository,
             QuestionContextBuilder contextBuilder,
@@ -159,6 +164,7 @@ public class FeedbackService {
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.feedbackRepository = feedbackRepository;
+        this.jobs = jobs;
         this.resumeRepository = resumeRepository;
         this.jdRepository = jdRepository;
         this.contextBuilder = contextBuilder;
@@ -173,14 +179,33 @@ public class FeedbackService {
      * 计算并幂等保存反馈；已有 requestId 时直接返回已有结果。
      */
     public Prepared prepare(long userId, long answerId) {
+        return prepare(userId, answerId, null);
+    }
+
+    public void prepareForJob(InterviewJobs.Job job) {
+        prepare(job.userId(), job.businessId(), job);
+    }
+
+    private Prepared prepare(long userId, long answerId, InterviewJobs.Job job) {
         long startedAt = System.nanoTime();
         InterviewAnswer answer = answerRepository
                 .findOwnedByAnswer(userId, answerId)
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("answerId", answerId)));
+        if ("REJECTED".equals(answer.status())) {
+            if (job != null) {
+                jobs.complete(job);
+                return null;
+            }
+            throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", answer.status()));
+        }
         InterviewSession session = sessionRepository
                 .findOwned(userId, answer.sessionId())
                 .orElseThrow(
                         () -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", answer.sessionId())));
+        if (job != null && SessionStatus.ABANDONED.equals(session.status())) {
+            jobs.complete(job);
+            return null;
+        }
         InterviewQuestion question = questionRepository
                 .findOwned(session.id(), answer.questionId())
                 .orElseThrow(() ->
@@ -189,6 +214,9 @@ public class FeedbackService {
         String requestId = REQUEST_ID_PREFIX + answerId;
         Optional<AnswerFeedback> existing = feedbackRepository.findByRequestId(requestId);
         if (existing.isPresent()) {
+            if (job != null) {
+                jobs.complete(job);
+            }
             return new Prepared(existing.get(), question, answer, session);
         }
 
@@ -204,7 +232,8 @@ public class FeedbackService {
                 proPlan,
                 question.dimension(),
                 technical));
-        AiFeedback aiFeedback = generateAiFeedback(userId, session, question, answer, context, technical);
+        AiFeedback aiFeedback = generateAiFeedback(
+                userId, session, question, answer, context, technical, job != null && job.attempts() < 3);
 
         List<String> strengths = aiFeedback == null ? scored.strengths() : aiFeedback.strengths();
         List<String> improvements = aiFeedback == null ? scored.improvements() : aiFeedback.improvements();
@@ -230,6 +259,15 @@ public class FeedbackService {
                 OffsetDateTime.now(ZoneOffset.UTC));
 
         AnswerFeedback saved = transactionTemplate.execute(status -> {
+            InterviewSession locked = sessionRepository
+                    .findOwnedForUpdate(userId, session.id())
+                    .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND));
+            if (job != null) {
+                jobs.complete(job);
+                if (SessionStatus.ABANDONED.equals(locked.status())) {
+                    return null;
+                }
+            }
             int inserted = feedbackRepository.insertIfAbsent(feedback);
             AnswerFeedback stored = inserted > 0
                     ? feedback
@@ -255,6 +293,9 @@ public class FeedbackService {
             return stored;
         });
         if (saved == null) {
+            if (job != null) {
+                return null;
+            }
             throw new BizException(ErrorCode.INTERNAL_ERROR);
         }
         log.info("评分已落库：answerId={} overall={} aiText={}", answerId, saved.overallScore(), aiFeedback != null);
@@ -291,14 +332,17 @@ public class FeedbackService {
             InterviewQuestion question,
             InterviewAnswer answer,
             QuestionContext context,
-            boolean technical) {
+            boolean technical,
+            boolean retryTransient) {
         if (!aiGateway.available()) {
             return null;
         }
         long startedAt = System.nanoTime();
         try {
             String prompt = buildPrompt(question, answer, context, technical);
-            Optional<AiProvider.AiResult> result = aiGateway.complete(AiScene.FEEDBACK, AI_SYSTEM_PROMPT, prompt);
+            Optional<AiProvider.AiResult> result = retryTransient
+                    ? aiGateway.completeForJob(AiScene.FEEDBACK, AI_SYSTEM_PROMPT, prompt, true)
+                    : aiGateway.complete(AiScene.FEEDBACK, AI_SYSTEM_PROMPT, prompt);
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000;
             if (result.isEmpty()) {
                 logAiCall(userId, session.id(), null, "DEGRADED", null, null, latencyMs, "UNAVAILABLE");
@@ -334,6 +378,8 @@ public class FeedbackService {
                     latencyMs,
                     null);
             return parsed;
+        } catch (AiUnavailableException exception) {
+            throw exception;
         } catch (RuntimeException exception) {
             logAiCall(
                     userId,

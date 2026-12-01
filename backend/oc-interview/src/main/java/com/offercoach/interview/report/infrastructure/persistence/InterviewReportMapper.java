@@ -20,7 +20,7 @@ public interface InterviewReportMapper {
             highlights::text AS highlights_json, risks::text AS risks_json,
             improvement_plan::text AS improvement_plan_json,
             question_breakdown::text AS question_breakdown_json,
-            scoring_version, scoring_revision, scoring_stats::text AS scoring_stats_json,
+            job_revision, scoring_version, scoring_revision, scoring_stats::text AS scoring_stats_json,
             attempts, last_error, generated_at, created_at, updated_at
             """;
 
@@ -44,7 +44,7 @@ public interface InterviewReportMapper {
     @Select(
             """
             SELECT id, session_id, user_id, status, overall_score, summary, attempts, last_error,
-                   scoring_version, scoring_revision,
+                   job_revision, scoring_version, scoring_revision,
                    generated_at, created_at, updated_at
             FROM interview_report
             WHERE user_id = #{userId}
@@ -122,7 +122,7 @@ public interface InterviewReportMapper {
             """
             UPDATE interview_report
             SET status = 'GENERATING', attempts = 0, last_error = NULL, updated_at = now(),
-                generation_token = NULL
+                generation_token = NULL, job_revision = job_revision + 1
             WHERE id = #{id} AND user_id = #{userId} AND status = 'FAILED'
             """)
     int resetForRetry(@Param("userId") long userId, @Param("id") long id);

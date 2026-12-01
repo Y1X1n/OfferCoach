@@ -15,6 +15,7 @@ import com.offercoach.interview.ai.AiGateway;
 import com.offercoach.interview.feedback.application.port.AnswerFeedbackRepository;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
 import com.offercoach.interview.session.application.QuestionContextBuilder;
@@ -71,6 +72,9 @@ class FeedbackServiceTest {
     private AnswerFeedbackRepository feedbackRepository;
 
     @Mock
+    private InterviewJobs jobs;
+
+    @Mock
     private ResumeRepository resumeRepository;
 
     @Mock
@@ -102,6 +106,7 @@ class FeedbackServiceTest {
                 questionRepository,
                 answerRepository,
                 feedbackRepository,
+                jobs,
                 resumeRepository,
                 jdRepository,
                 contextBuilder,
@@ -133,6 +138,7 @@ class FeedbackServiceTest {
                 .when(answerRepository.findOwnedByAnswer(42L, 5L))
                 .thenReturn(Optional.of(answer));
         when(sessionRepository.findOwned(42L, 10L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findOwnedForUpdate(42L, 10L)).thenReturn(Optional.of(session));
         when(questionRepository.findOwned(10L, 7L)).thenReturn(Optional.of(question));
         org.mockito.Mockito.lenient()
                 .when(feedbackRepository.findByRequestId("fb:5"))

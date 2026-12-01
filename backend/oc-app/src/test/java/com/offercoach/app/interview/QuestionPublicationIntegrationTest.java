@@ -41,7 +41,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(properties = "oc.interview.jobs.dispatch-enabled=false")
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
 class QuestionPublicationIntegrationTest {

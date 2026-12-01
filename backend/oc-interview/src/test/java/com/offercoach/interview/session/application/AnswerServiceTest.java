@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.offercoach.interview.config.InterviewProperties;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.session.application.port.InterviewAnswerRepository;
 import com.offercoach.interview.session.application.port.InterviewQuestionRepository;
 import com.offercoach.interview.session.application.port.InterviewRequestRepository;
@@ -22,7 +23,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -43,7 +43,7 @@ class AnswerServiceTest {
     private InterviewSessionRepository sessionRepository;
     private InterviewQuestionRepository questionRepository;
     private InterviewAnswerRepository answerRepository;
-    private ApplicationEventPublisher eventPublisher;
+    private InterviewJobs jobs;
     private ValueOperations<String, String> valueOperations;
     private StringRedisTemplate redisTemplate;
     private AnswerService service;
@@ -53,7 +53,7 @@ class AnswerServiceTest {
         sessionRepository = mock(InterviewSessionRepository.class);
         questionRepository = mock(InterviewQuestionRepository.class);
         answerRepository = mock(InterviewAnswerRepository.class);
-        eventPublisher = mock(ApplicationEventPublisher.class);
+        jobs = mock(InterviewJobs.class);
         valueOperations = mock(ValueOperations.class);
         redisTemplate = mock(StringRedisTemplate.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -72,7 +72,7 @@ class AnswerServiceTest {
                 answerRepository,
                 new InterviewProperties(),
                 redisTemplate,
-                eventPublisher,
+                jobs,
                 new InterviewRequests(mock(InterviewRequestRepository.class)));
     }
 
@@ -83,7 +83,7 @@ class AnswerServiceTest {
 
         assertThat(submitted.answerId()).isEqualTo(11L);
         assertThat(submitted.token()).isNotBlank();
-        verify(eventPublisher).publishEvent(any(Object.class));
+        verify(jobs).enqueue(InterviewJobs.Kind.FEEDBACK, 11L, 1, SESSION_ID, USER_ID);
     }
 
     /**
@@ -106,7 +106,7 @@ class AnswerServiceTest {
         ArgumentCaptor<InterviewAnswer> saved = ArgumentCaptor.forClass(InterviewAnswer.class);
         verify(answerRepository).insert(saved.capture());
         assertThat(saved.getValue().answerText()).isEqualTo(ANSWER_TEXT);
-        verify(eventPublisher).publishEvent(any(Object.class));
+        verify(jobs).enqueue(InterviewJobs.Kind.FEEDBACK, 11L, 1, SESSION_ID, USER_ID);
     }
 
     private static InterviewSession session() {

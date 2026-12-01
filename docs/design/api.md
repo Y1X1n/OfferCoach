@@ -658,7 +658,7 @@ data: {"ts":"2026-11-07T09:40:10Z"}
 }
 ```
 
-- 服务端在事务提交后异步生成反馈；前端推荐先轮询 `GET /interviews/{id}/answers/{answerId}/feedback/status`（`200` + `{"status":"SCORING"}` 表示生成中），`READY` 后再取 `GET .../feedback`；旧客户端也可继续直接轮询反馈（`404` 表示尚未生成）。
+- 回答、游标和评分任务一并提交；前端推荐先轮询 `GET /interviews/{id}/answers/{answerId}/feedback/status`（`200` + `{"status":"SCORING"}` 表示生成中），`READY` 后再取 `GET .../feedback`；旧客户端也可继续直接轮询反馈（`404` 表示尚未生成）。
 - 兼容字段 `stream` 仅在显式开启 `oc.ai.sse-enabled` 时可用，默认关闭。
 
 作答和追问的幂等键以用户、会话和操作为作用域。原键与原请求重发时返回同一结果 ID。相同键对应不同内容返回 `409 DUPLICATE_REQUEST`。语音作答以原始音频摘要与请求参数做比较，处理中返回 `409 STATE_CONFLICT`，`details.reason=REQUEST_IN_PROGRESS` 且 `details.retryable=true`。此时客户端可用同一键重试。作答重放可直接轮询反馈。

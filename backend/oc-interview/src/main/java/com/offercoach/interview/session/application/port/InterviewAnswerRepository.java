@@ -28,8 +28,7 @@ public interface InterviewAnswerRepository {
 
     void markScored(long answerId);
 
-    /**
-     * 看门狗：把超时仍为 SCORING 的回答标记失败。
-     */
-    int failStaleScoring(java.time.OffsetDateTime cutoff);
+    void markScoringFailed(long answerId);
+
+    boolean retryScoring(long answerId);
 }

@@ -8,6 +8,7 @@ import com.offercoach.identity.domain.quota.QuotaType;
 import com.offercoach.interview.jd.application.JdPreviewStoreService;
 import com.offercoach.interview.jd.application.port.JobDescriptionRepository;
 import com.offercoach.interview.jd.domain.JobDescription;
+import com.offercoach.interview.job.InterviewJobs;
 import com.offercoach.interview.report.application.ReportGenerationWorker;
 import com.offercoach.interview.report.application.port.InterviewReportRepository;
 import com.offercoach.interview.report.domain.InterviewReport;
@@ -32,7 +33,6 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -68,11 +68,11 @@ public class InterviewSessionService {
     private final ResumeRepository resumeRepository;
     private final JobDescriptionRepository jdRepository;
     private final InterviewReportRepository reportRepository;
+    private final InterviewJobs jobs;
     private final ReportGenerationWorker reportGenerationWorker;
     private final QuotaService quotaService;
     private final JsonCodec jsonCodec;
     private final JdPreviewStoreService jdPreviewStoreService;
-    private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate transactionTemplate;
 
     public InterviewSessionService(
@@ -82,11 +82,11 @@ public class InterviewSessionService {
             ResumeRepository resumeRepository,
             JobDescriptionRepository jdRepository,
             InterviewReportRepository reportRepository,
+            InterviewJobs jobs,
             ReportGenerationWorker reportGenerationWorker,
             QuotaService quotaService,
             JsonCodec jsonCodec,
             JdPreviewStoreService jdPreviewStoreService,
-            ApplicationEventPublisher eventPublisher,
             PlatformTransactionManager transactionManager) {
         this.sessionRepository = sessionRepository;
         this.questionRepository = questionRepository;
@@ -94,11 +94,11 @@ public class InterviewSessionService {
         this.resumeRepository = resumeRepository;
         this.jdRepository = jdRepository;
         this.reportRepository = reportRepository;
+        this.jobs = jobs;
         this.reportGenerationWorker = reportGenerationWorker;
         this.quotaService = quotaService;
         this.jsonCodec = jsonCodec;
         this.jdPreviewStoreService = jdPreviewStoreService;
-        this.eventPublisher = eventPublisher;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -182,7 +182,7 @@ public class InterviewSessionService {
     }
 
     /**
-     * 开始出题：仅 CREATED 可开始，置 PREPARING 后发布事务提交事件。
+     * 开始出题：仅 CREATED 可开始，置 PREPARING 并登记出题任务。
      */
     @Transactional
     public Started start(long userId, long sessionId) {
@@ -194,7 +194,7 @@ public class InterviewSessionService {
         if (!sessionRepository.markPreparing(sessionId)) {
             throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", reloadStatus(sessionId)));
         }
-        eventPublisher.publishEvent(new SessionPreparingRequested(sessionId, userId));
+        jobs.enqueue(InterviewJobs.Kind.QUESTIONS, sessionId, 1, sessionId, userId);
         return new Started(sessionId, SessionStatus.PREPARING, START_ESTIMATED_READY_MS);
     }
 
@@ -304,12 +304,14 @@ public class InterviewSessionService {
      * 结束会话：至少 1 题已答，事务内置 REPORT_GENERATING 并创建报告。
      */
     public Finished finish(long userId, long sessionId) {
-        InterviewSession session = loadOwned(userId, sessionId);
-        if (session.answeredCount() < 1) {
-            throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NO_ANSWER"));
-        }
-        SessionStateMachine.require(session.status(), SessionStatus.REPORT_GENERATING);
         Finished finished = transactionTemplate.execute(status -> {
+            InterviewSession session = sessionRepository
+                    .findOwnedForUpdate(userId, sessionId)
+                    .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("sessionId", sessionId)));
+            if (session.answeredCount() < 1) {
+                throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NO_ANSWER"));
+            }
+            SessionStateMachine.require(session.status(), SessionStatus.REPORT_GENERATING);
             if (!sessionRepository.finish(sessionId)) {
                 throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("status", reloadStatus(sessionId)));
             }
@@ -322,6 +324,10 @@ public class InterviewSessionService {
                 reportId = existing.id();
                 reportStatus = existing.status();
             }
+            if ("GENERATING".equals(reportStatus)) {
+                int revision = reportRepository.findById(reportId).orElseThrow().jobRevision();
+                jobs.enqueue(InterviewJobs.Kind.REPORT, reportId, revision, sessionId, userId);
+            }
             log.info("会话结束，报告已排队：sessionId={} reportId={}", sessionId, reportId);
             return new Finished(reportId, reportStatus, REPORT_ESTIMATED_READY_MS);
         });
@@ -333,9 +339,13 @@ public class InterviewSessionService {
 
     /** 持锁发布整套题。生成、检索和模型调用均在进入此事务之前完成。 */
     @Transactional
-    public boolean publishQuestions(long userId, long sessionId, List<InterviewQuestion> questions) {
+    public boolean publishQuestions(
+            long userId, long sessionId, List<InterviewQuestion> questions, InterviewJobs.Job job) {
         InterviewSession session =
                 sessionRepository.findOwnedForUpdate(userId, sessionId).orElse(null);
+        if (job != null) {
+            jobs.complete(job);
+        }
         if (session == null || !SessionStatus.PREPARING.equals(session.status())) {
             return false;
         }
