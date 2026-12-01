@@ -166,6 +166,11 @@ public class InterviewSessionRepositoryImpl implements InterviewSessionRepositor
     }
 
     @Override
+    public boolean advanceQuestion(long id, int nextSeq, boolean answered) {
+        return sessionMapper.advanceQuestion(id, nextSeq, answered) > 0;
+    }
+
+    @Override
     public List<InterviewSession> findIdle(OffsetDateTime cutoff, int limit) {
         return sessionMapper.findIdle(cutoff, limit).stream()
                 .map(InterviewSessionRepositoryImpl::toSession)

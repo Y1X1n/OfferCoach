@@ -61,6 +61,20 @@ public interface InterviewQuestionMapper {
     @Select("SELECT COALESCE(MAX(seq), 0) FROM interview_question WHERE session_id = #{sessionId}")
     int maxSeq(@Param("sessionId") long sessionId);
 
+    @Select(
+            """
+            SELECT COALESCE(MIN(seq), #{endSeq}) FROM interview_question
+            WHERE session_id = #{sessionId} AND status IN ('PENDING', 'ASKED')
+            """)
+    int nextOpenSeq(@Param("sessionId") long sessionId, @Param("endSeq") int endSeq);
+
+    @Select(
+            """
+            SELECT EXISTS (SELECT 1 FROM interview_question WHERE session_id = #{sessionId}
+                AND source <> 'FOLLOW_UP' AND status IN ('PENDING', 'ASKED'))
+            """)
+    boolean hasOpenOriginals(@Param("sessionId") long sessionId);
+
     @Update(
             """
             UPDATE interview_question

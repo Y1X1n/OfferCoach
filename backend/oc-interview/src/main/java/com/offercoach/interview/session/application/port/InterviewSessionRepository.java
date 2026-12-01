@@ -73,6 +73,8 @@ public interface InterviewSessionRepository {
 
     boolean advanceAfterSkip(long id);
 
+    boolean advanceQuestion(long id, int nextSeq, boolean answered);
+
     List<InterviewSession> findIdle(OffsetDateTime cutoff, int limit);
 
     /**

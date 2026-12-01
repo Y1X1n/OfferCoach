@@ -81,6 +81,16 @@ public class InterviewQuestionRepositoryImpl implements InterviewQuestionReposit
     }
 
     @Override
+    public int nextOpenSeq(long sessionId, int endSeq) {
+        return questionMapper.nextOpenSeq(sessionId, endSeq);
+    }
+
+    @Override
+    public boolean hasOpenOriginals(long sessionId) {
+        return questionMapper.hasOpenOriginals(sessionId);
+    }
+
+    @Override
     public long insertFollowUp(
             long sessionId,
             int seq,

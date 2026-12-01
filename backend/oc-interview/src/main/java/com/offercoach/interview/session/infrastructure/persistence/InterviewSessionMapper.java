@@ -231,6 +231,15 @@ public interface InterviewSessionMapper {
             """)
     int advanceAfterSkip(@Param("id") long id);
 
+    @Update(
+            """
+            UPDATE interview_session
+            SET answered_count = answered_count + CASE WHEN #{answered} THEN 1 ELSE 0 END,
+                current_seq = #{nextSeq}, last_active_at = now(), updated_at = now()
+            WHERE id = #{id} AND status = 'IN_PROGRESS'
+            """)
+    int advanceQuestion(@Param("id") long id, @Param("nextSeq") int nextSeq, @Param("answered") boolean answered);
+
     @Select(
             """
             SELECT id, user_id, resume_id, jd_id, status, config::text AS config_json, question_count,
