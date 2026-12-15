@@ -70,6 +70,7 @@ public final class FeedbackScorer {
             "fit", 0.15,
             "language", 0.15);
     private static final int MIN_MEANINGFUL_LENGTH = 20;
+    private static final int MAX_QUOTE_CODE_POINTS = 90;
 
     private FeedbackScorer() {}
 
@@ -115,6 +116,14 @@ public final class FeedbackScorer {
             fit = Math.min(fit, 5.0);
             language = Math.min(language, 5.0);
         }
+        boolean keywordOnly = KeywordOnlyAnswer.matches(text);
+        if (keywordOnly) {
+            content = Math.min(content, 2.0);
+            structure = Math.min(structure, 3.0);
+            depth = Math.min(depth, 1.5);
+            fit = Math.min(fit, 2.0);
+            language = Math.min(language, 4.0);
+        }
         // 只有「题干可判断相关性、但关键词零命中、且参考答案要点也零命中」才判跑题；
         // relevance 为 UNKNOWN_RELEVANCE（题干抽不出关键词）时不判跑题，避免纯中文题被系统性误杀。
         boolean offTopic = analysis.referenceTotal() > 0 && analysis.referenceCovered() == 0 && relevance == 0.0;
@@ -134,14 +143,36 @@ public final class FeedbackScorer {
         }
         BigDecimal overall = round(weighted);
 
-        List<String> strengths = strengths(scenario, focus, analysis, dimensions);
-        List<String> improvements = improvements(scenario, focus, analysis, dimensions);
+        List<String> strengths = keywordOnly ? List.of("列出了相关概念。") : strengths(scenario, focus, analysis, dimensions);
+        List<String> improvements =
+                keywordOnly ? List.of("选一个概念，写出你采取的具体行动及验证方式。") : improvements(scenario, focus, analysis, dimensions);
         List<FeedbackEvidence> evidence = evidence(scenario, analysis);
         String narrative =
                 narrative(scenario, focus, dimensions, overall, strengths, improvements, evidence, input.proPlan());
         String rewritten = input.proPlan() ? rewrite(scenario, text) : null;
         return new Result(overall, dimensions, strengths, improvements, evidence, narrative, rewritten);
     }
+
+    static EvidenceSignals evidenceSignals(String verifiedQuotes) {
+        String lower = verifiedQuotes.toLowerCase(Locale.ROOT);
+        return new EvidenceSignals(
+                containsAny(lower, FIRST_PERSON),
+                containsAny(lower, ACTION_MARKERS) || containsAny(lower, PROFESSIONAL_DEPTH_MARKERS),
+                containsAny(lower, RESULT_MARKERS),
+                containsAny(lower, REFLECTION_MARKERS),
+                containsAny(lower, TRADEOFF_MARKERS) || containsAny(lower, EDGE_MARKERS),
+                containsAny(lower, MOTIVATION_MARKERS),
+                containsAny(lower, PLAN_MARKERS));
+    }
+
+    record EvidenceSignals(
+            boolean ownership,
+            boolean action,
+            boolean result,
+            boolean reflection,
+            boolean riskOrBoundary,
+            boolean motivation,
+            boolean plan) {}
 
     private static Analysis analyze(
             Input input,
@@ -530,7 +561,7 @@ public final class FeedbackScorer {
      * 因此这里额外抽取中文双字词（去停用词）作为兜底；两者都抽不到时返回 {@link #UNKNOWN_RELEVANCE}，
      * 由调用方按「无法判断」处理，而不是当作跑题。</p>
      */
-    private static double questionRelevance(String questionText, String answerLower) {
+    static double questionRelevance(String questionText, String answerText) {
         if (questionText == null || questionText.isBlank()) {
             return UNKNOWN_RELEVANCE;
         }
@@ -552,6 +583,7 @@ public final class FeedbackScorer {
         if (terms.isEmpty()) {
             return UNKNOWN_RELEVANCE;
         }
+        String answerLower = answerText == null ? "" : answerText.toLowerCase(Locale.ROOT);
         long matched = terms.stream().filter(answerLower::contains).count();
         return matched / (double) terms.size();
     }
@@ -901,13 +933,18 @@ public final class FeedbackScorer {
                 reason = alternateEvidenceReason(scenario);
                 usedReasons.add(reason);
             }
-            result.add(new FeedbackEvidence(truncate(candidate.sentence().strip(), 90), reason));
+            result.add(new FeedbackEvidence(literalQuote(candidate.sentence()), reason));
         }
         if (result.isEmpty() && !analysis.sentences().isEmpty()) {
-            result.add(new FeedbackEvidence(
-                    truncate(analysis.sentences().getFirst().strip(), 90), emptyEvidenceReason(scenario)));
+            result.add(
+                    new FeedbackEvidence(literalQuote(analysis.sentences().getFirst()), emptyEvidenceReason(scenario)));
         }
         return result;
+    }
+
+    private static String literalQuote(String sentence) {
+        int length = Math.min(sentence.codePointCount(0, sentence.length()), MAX_QUOTE_CODE_POINTS);
+        return sentence.substring(0, sentence.offsetByCodePoints(0, length));
     }
 
     private static int sentenceScore(Scenario scenario, String lower, String sentence) {
