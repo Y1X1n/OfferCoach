@@ -1,0 +1,44 @@
+{
+  "rubric": "Each set ranks explanations with verified evidence above a short correct answer, and above an irrelevant or keyword-only answer. Ordinal labels are assigned before model calls.",
+  "sets": [
+    {
+      "id": "order-migration",
+      "role": "后端工程师",
+      "family": "后端",
+      "language": "zh-CN",
+      "question": "订单事件可能重复投递。请说明你如何避免重复记账，如何分批上线，以及什么时候回滚。",
+      "points": ["事件标识和数据库唯一约束", "灰度分组与对照验证", "回滚阈值和数据核对"],
+      "answers": [
+        {"id": "technical-complete", "grade": 9, "text": "我把交易流水号作为幂等键，数据库用唯一索引拒绝第二次写账。先给 5% 商户开启开关，其余商户作为对照组。两组都核对实际落账笔数与支付流水，漏账率超过 0.1% 就关开关并重放受影响的事件。"},
+        {"id": "technical-short", "grade": 6, "text": "用交易流水号做唯一索引就能挡住重复记账，先灰度 5% 再按差账率决定是否回滚。"},
+        {"id": "technical-keywords", "grade": 1, "text": "事件标识、数据库唯一约束、灰度分组与对照验证、回滚阈值和数据核对，这些词都很重要。"}
+      ]
+    },
+    {
+      "id": "retail-operations",
+      "role": "区域门店运营主管",
+      "family": "通用",
+      "language": "zh-CN",
+      "question": "试点门店排队变长，你怎样判断原因、试行调整并衡量效果？",
+      "points": ["用分时数据区分客流与处理效率", "说明试点调整与对照安排", "据等候时长和放弃率评估"],
+      "answers": [
+        {"id": "retail-complete", "grade": 9, "text": "我按半小时拆了进店人数和每单处理分钟数，发现周末客流变化不大，扫码台的处理时间却翻倍。我只让两家店在两点到四点增开一台扫码设备，另外两家同规模店维持原安排。两周后中位等待从 12 分钟降到 7 分钟，排到一半离开的人从 11% 降到 6%，对照店几乎没变。"},
+        {"id": "retail-short", "grade": 6, "text": "先分时比较客流和处理时间，挑两家店增开扫码台，对照等待分钟数和离队比例。"},
+        {"id": "retail-off-topic", "grade": 1, "text": "我几年前和朋友计划去海边旅行，后来因为天气不佳调了酒店和火车，最后大家一起去了书店。"}
+      ]
+    },
+    {
+      "id": "collection-registration",
+      "role": "Museum Collections Registrar",
+      "family": "通用",
+      "language": "en-US",
+      "question": "How would you reconcile a transferred museum object whose label does not match the accession record?",
+      "points": ["Secure and identify the object", "Compare provenance and transfer records", "Record uncertainty and escalate the discrepancy"],
+      "answers": [
+        {"id": "collections-complete", "grade": 9, "text": "I would leave the object in its assigned secure quarantine location and photograph the temporary number. Then I would match the packing list and signed transfer sheet against the historic accession register and compare catalog photographs. If the identity remains ambiguous, I would log both candidate numbers and the conflicting fields, flag the record as unresolved, and ask the collections manager to authorize any relabeling."},
+        {"id": "collections-short", "grade": 6, "text": "I would hold it in secure storage, compare the packing list with the accession register, and flag the mismatch for the collections manager."},
+        {"id": "collections-keywords", "grade": 1, "text": "Provenance, transfer records, escalation, secure and identify, discrepancy, escalation and accession registry."}
+      ]
+    }
+  ]
+}

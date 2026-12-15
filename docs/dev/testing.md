@@ -78,7 +78,9 @@ class AnswerFlowIT {
 **覆盖场景**：
 
 - 额度扣减与流水在同一事务；模拟异常回滚后余额不变。
-- `QuestionPublicationIntegrationTest` 覆盖第二题写入和 `READY` 更新失败时的整批回滚与单次退款、生成期间放弃、双 worker 发布、超时退款及详情接口的实际结算结果。另模拟线程池饱和时任务在提交事务的线程上执行，验证生成和发布的事务边界。
+- `InterviewFlowIntegrationTest` 覆盖第二题写入和 `READY` 更新失败时的整批回滚与单次退款、生成期间放弃、双 worker 发布、超时退款及详情接口的实际结算结果。另模拟线程池饱和时任务在提交事务的线程上执行，验证生成和发布的事务边界。
+- 同一集成套件覆盖作答与跳过并发、同键重放、追问顺序、部分报告与迟到评分、队列回收租约、旧 worker 写回、候选截断和不同题量的模板降级。`InterviewJobDispatcherTest` 模拟执行容量耗尽。三种出题语言各覆盖离线困难题 20 道，并验证无效语言在扣额度前被拒绝。
+- 固定评测样本、真实 API 对照及进程中断结果见[面试题与评分回归](interview-quality-evaluation.md)。
 - Outbox 写入与业务同事务；Relay 发送后状态 `SENT`。
 - 报告消费幂等：重复消息不产生第二份报告。
 - Milvus 检索（Testcontainers 或本地 Standalone）返回结构与过滤正确。
