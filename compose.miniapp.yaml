@@ -1,0 +1,96 @@
+# 小程序本地实测后端：叠加在根 compose.yaml 上，复用/构建 oc-app 并补齐 AI 工具服务。
+# 启动：docker compose -f compose.yaml -f compose.miniapp.yaml up -d --build oc-app ai-asr ai-tts ai-ocr ai-search ai-fetch
+# 前置：AI 工具镜像的 Dockerfile 直接复制预构建 jar，需先在 backend 执行
+#       `mvn -q -DskipTests package`（或在 backend 下用 `mvn -q -DskipTests install`）。
+# 说明：AI 工具服务仅在内网（offercoach_default）可达，不映射宿主机端口。
+# 注意：本文件是本地实测覆盖配置，不是生产部署清单；必须与根 compose.yaml 一起使用（依赖其中的 postgres / redis）。
+name: offercoach
+
+x-ai-common: &ai-common
+  restart: unless-stopped
+  environment: &ai-env
+    SERVER_ADDRESS: 0.0.0.0
+    DB_URL: jdbc:postgresql://postgres:5432/offercoach
+    DB_USER: oc
+    DB_PASSWORD: ${PG_PASSWORD:-change_me_local}
+    AI_ENABLED: ${AI_ENABLED:-true}
+    AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+    AI_API_KEY: ${AI_API_KEY:-}
+    AI_ALLOW_PRIVATE_HOSTS: ${AI_ALLOW_PRIVATE_HOSTS:-false}
+    OC_AI_SECRET: ${OC_AI_SECRET:-}
+    OC_AI_INTERNAL_TOKEN: ${OC_AI_INTERNAL_TOKEN:-}
+  depends_on:
+    postgres:
+      condition: service_healthy
+  mem_limit: 220m
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # 根 compose.yaml 已定义 oc-app 的 build（./backend + oc-app/Dockerfile）；
+  # 这里显式镜像名与构建配置对齐，避免依赖不存在的预构建镜像 offercoach-app:local。
+  oc-app:
+    image: offercoach-app:local
+    build:
+      context: ./backend
+      dockerfile: oc-app/Dockerfile
+    environment:
+      AI_ASR_BASE_URL: http://ai-asr:8094
+      AI_TTS_BASE_URL: http://ai-tts:8095
+      AI_OCR_BASE_URL: http://ai-ocr:8096
+      AI_SEARCH_BASE_URL: http://ai-search:8097
+      AI_FETCH_BASE_URL: http://ai-fetch:8098
+
+  ai-asr:
+    <<: *ai-common
+    image: offercoach-ai-asr:1.0.0
+    build:
+      context: ./backend/oc-ai/oc-ai-asr
+    environment:
+      <<: *ai-env
+      SERVER_PORT: "8094"
+
+  ai-tts:
+    <<: *ai-common
+    image: offercoach-ai-tts:1.0.0
+    build:
+      context: ./backend/oc-ai/oc-ai-tts
+    environment:
+      <<: *ai-env
+      SERVER_PORT: "8095"
+      AI_TTS_CACHE_DIR: /data/tts
+    volumes:
+      - ttscache:/data/tts
+
+  ai-ocr:
+    <<: *ai-common
+    image: offercoach-ai-ocr:1.0.0
+    build:
+      context: ./backend/oc-ai/oc-ai-ocr
+    environment:
+      <<: *ai-env
+      SERVER_PORT: "8096"
+
+  ai-search:
+    <<: *ai-common
+    image: offercoach-ai-search:1.0.0
+    build:
+      context: ./backend/oc-ai/oc-ai-search
+    environment:
+      <<: *ai-env
+      SERVER_PORT: "8097"
+
+  ai-fetch:
+    <<: *ai-common
+    image: offercoach-ai-fetch:1.0.0
+    build:
+      context: ./backend/oc-ai/oc-ai-fetch
+    environment:
+      <<: *ai-env
+      SERVER_PORT: "8098"
+
+volumes:
+  ttscache:

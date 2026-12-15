@@ -43,6 +43,8 @@
     <checkstyle.version>14.4.0</checkstyle.version>
     <pdfbox.version>3.0.8</pdfbox.version>
     <poi.version>6.0.0</poi.version>
+    <!-- JaCoCo 行覆盖率下限（非回归门槛）；有覆盖率数据的主要模块在各自 pom 中覆盖该值 -->
+    <jacoco.line.minimum>0.00</jacoco.line.minimum>
   </properties>
 
   <dependencyManagement>
@@ -171,6 +173,27 @@
             <goals>
               <goal>report</goal>
             </goals>
+          </execution>
+          <execution>
+            <id>jacoco-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <rule>
+                  <element>BUNDLE</element>
+                  <limits>
+                    <limit>
+                      <counter>LINE</counter>
+                      <value>COVEREDRATIO</value>
+                      <minimum>${jacoco.line.minimum}</minimum>
+                    </limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
           </execution>
         </executions>
       </plugin>

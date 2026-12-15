@@ -97,4 +97,33 @@ class JobFamilyClassifierTest {
         assertThat(JobFamilyClassifier.isNonTechnicalTitle("市场数据分析师")).isFalse();
         assertThat(JobFamilyClassifier.isNonTechnicalTitle("后端工程师")).isFalse();
     }
+
+    @Test
+    void asciiKeywordsRequireWordBoundary() {
+        // ai 不应命中 maintain/domain/email/daily/training 等子串
+        assertThat(JobFamilyClassifier.infer("运营专员", "maintain domain email daily training operation"))
+                .isEqualTo("通用");
+        // go / qa / cv / web 同样不能子串误判
+        assertThat(JobFamilyClassifier.infer("产品经理", "good quality recv cobweb"))
+                .isEqualTo("通用");
+    }
+
+    @Test
+    void asciiKeywordsStillMatchStandaloneWords() {
+        assertThat(JobFamilyClassifier.infer("AI Engineer", "build llm agents with prompt tuning"))
+                .isEqualTo("AI-Agent");
+        assertThat(JobFamilyClassifier.infer("后端开发", "熟悉 Go 与 MySQL")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("测试工程师", "负责 QA 与回归")).isEqualTo("测试");
+    }
+
+    @Test
+    void asciiKeywordsMatchNumberSuffixesAndCompoundTerms() {
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 SpringBoot 与 MySQL8")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 Vue3 与 React18")).isEqualTo("前端");
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 Java8")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 CSS3")).isEqualTo("前端");
+        assertThat(JobFamilyClassifier.infer("工程师", "Web3 方向")).isEqualTo("前端");
+        assertThat(JobFamilyClassifier.infer("工程师", "AIGC 产品研发")).isEqualTo("AI-Agent");
+        assertThat(JobFamilyClassifier.infer("工程师", "使用 Golang 开发服务")).isEqualTo("后端");
+    }
 }

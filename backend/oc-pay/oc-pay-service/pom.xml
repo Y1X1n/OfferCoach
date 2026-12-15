@@ -13,6 +13,10 @@
   <name>oc-pay-service</name>
   <description>支付服务：订单生命周期、微信支付 v3 / 支付宝渠道适配、回调验签、退款与额度发放通知</description>
 
+  <properties>
+    <jacoco.line.minimum>0.45</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

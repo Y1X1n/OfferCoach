@@ -1,12 +1,17 @@
 package com.offercoach.admin.audit;
 
 import com.offercoach.common.trace.TraceContext;
+import com.offercoach.identity.security.ClientIpResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -17,13 +22,17 @@ import tools.jackson.databind.ObjectMapper;
 public class AuditLogger {
 
     private static final Logger log = LoggerFactory.getLogger(AuditLogger.class);
+    private static final String SYSTEM_IP = "system";
+    private static final int MAX_IP_LENGTH = 64;
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final ClientIpResolver clientIpResolver;
 
-    public AuditLogger(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    public AuditLogger(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper, ClientIpResolver clientIpResolver) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -32,8 +41,9 @@ public class AuditLogger {
             jdbcTemplate.update(
                     """
                     INSERT INTO admin_audit_log
-                        (admin_user_id, action, target_type, target_id, before_json, after_json, request_id, created_at)
-                    VALUES (?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, now())
+                        (admin_user_id, action, target_type, target_id, before_json, after_json,
+                         ip, request_id, created_at)
+                    VALUES (?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, now())
                     """,
                     actorId,
                     action,
@@ -41,11 +51,27 @@ public class AuditLogger {
                     targetId,
                     toJson(before),
                     toJson(after),
+                    currentIp(),
                     TraceContext.requestId());
         } catch (RuntimeException exception) {
             log.warn(
                     "审计日志写入失败：action={} reason={}", action, exception.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 取客户端 IP；无请求上下文（定时任务/启动期）时落 system，保证列值非空且可区分来源。
+     */
+    private String currentIp() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servletAttributes) {
+            HttpServletRequest request = servletAttributes.getRequest();
+            String resolved = clientIpResolver.resolve(request);
+            if (resolved != null && !resolved.isBlank()) {
+                return resolved.length() <= MAX_IP_LENGTH ? resolved : resolved.substring(0, MAX_IP_LENGTH);
+            }
+        }
+        return SYSTEM_IP;
     }
 
     private String toJson(Object value) {

@@ -19,12 +19,27 @@ function applyTheme() {
 }
 
 function readPreference(): ThemePreference {
-  const saved = localStorage.getItem(STORAGE_KEY)
+  let saved: string | null
+  try {
+    saved = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    // 存储被禁用（隐私模式 / SecurityError）时回退系统主题，避免首屏挂载前抛错白屏
+    return 'system'
+  }
   if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
-  const legacy = localStorage.getItem(LEGACY_KEY)
+  let legacy: string | null
+  try {
+    legacy = localStorage.getItem(LEGACY_KEY)
+  } catch {
+    return 'system'
+  }
   if (legacy === 'light' || legacy === 'dark') {
-    localStorage.setItem(STORAGE_KEY, legacy)
-    localStorage.removeItem(LEGACY_KEY)
+    try {
+      localStorage.setItem(STORAGE_KEY, legacy)
+      localStorage.removeItem(LEGACY_KEY)
+    } catch {
+      // 旧键迁移失败不影响本次采用已读取的偏好
+    }
     return legacy
   }
   return 'system'
@@ -45,7 +60,11 @@ export function initTheme() {
 export function useTheme() {
   function setTheme(value: ThemePreference) {
     preference.value = value
-    localStorage.setItem(STORAGE_KEY, value)
+    try {
+      localStorage.setItem(STORAGE_KEY, value)
+    } catch {
+      // 存储不可用时仅当前会话生效，不影响主题切换
+    }
     applyTheme()
   }
 

@@ -97,6 +97,11 @@ public class PaymentOrderRepositoryImpl implements PaymentOrderRepository {
     }
 
     @Override
+    public void touch(String orderNo) {
+        mapper.touchUpdatedAt(orderNo);
+    }
+
+    @Override
     public List<PaymentOrder> findExpired(int limit) {
         return mapper.findExpired(limit).stream()
                 .map(PaymentOrderRepositoryImpl::toDomain)

@@ -4,7 +4,6 @@ import com.offercoach.identity.application.quota.QuotaService;
 import com.offercoach.identity.domain.quota.QuotaType;
 import com.offercoach.interview.resume.application.port.ResumeRepository;
 import com.offercoach.interview.resume.domain.Resume;
-import com.offercoach.interview.resume.domain.ResumeStatus;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -28,8 +27,8 @@ public class ResumeParseFinalizer {
     private final QuotaService quotaService;
 
     @Transactional
-    public void markParsing(long resumeId) {
-        resumeRepository.updateParseState(resumeId, ResumeStatus.PARSING, null);
+    public boolean markParsing(long resumeId) {
+        return resumeRepository.markParsing(resumeId);
     }
 
     @Transactional

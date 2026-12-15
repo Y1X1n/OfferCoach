@@ -84,12 +84,16 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  async function loadQuota(): Promise<void> {
+  async function loadQuota(): Promise<boolean> {
     try {
       quota.value = await quotaApi.getQuota()
       quotaLoaded.value = true
+      return true
     } catch {
-      // 额度加载失败不阻断页面；需要额度的页面会自行展示错误
+      // 加载失败标记为「未知」而不是 0 额度：调用方只在 quotaLoaded 时按额度拦截，
+      // 并据此展示重试入口，避免把网络错误误判成额度耗尽。
+      quotaLoaded.value = false
+      return false
     }
   }
 

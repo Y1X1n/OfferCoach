@@ -123,7 +123,7 @@ CREATED ──支付成功(回调/对账)──▶ PAID ──退款──▶ RE
 
 ## 9. 本地联调
 
-`bash scripts/run-dev.sh` 会一并启动 oc-pay（8099）、生成 `OC_PAY_INTERNAL_TOKEN` 并默认开启 `OC_PAY_MOCK_ENABLED=true`。
+`bash backend/scripts/run-dev.sh`（在仓库根目录执行；或 `cd backend && bash scripts/run-dev.sh`）会一并启动 oc-pay（8099）、生成 `OC_PAY_INTERNAL_TOKEN` 并默认开启 `OC_PAY_MOCK_ENABLED=true`。
 
 1. `POST /api/v1/orders {planCode:"PRO", channel:"mock"}`（带 `Idempotency-Key`）→ 返回 `codeUrl` 指向 `http://127.0.0.1:8099/pay/mock/{orderNo}/pay`。
 2. 浏览器打开该链接即视为支付成功 → `oc-pay` 置 `PAID` 并回调 `oc-app` 发放 PRO。

@@ -11,6 +11,7 @@ import type {
 } from '@/types'
 import { request } from './client'
 import { toPage } from './normalize'
+import { JD_PREVIEW_TIMEOUT_MS, JD_SEARCH_TIMEOUT_MS, SYNC_AI_TIMEOUT_MS } from './timeouts'
 
 interface JdSummaryDto extends JdDetailDto {
   matchScore?: number | null | undefined
@@ -126,14 +127,18 @@ export interface JdPreviewPayload {
 
 /** 关键词检索岗位候选（正文在服务端缓存）。 */
 export async function searchJds(payload: JdSearchPayload): Promise<JdSearchResult> {
-  return request<JdSearchResult>('/jds/search', { method: 'POST', body: payload })
+  return request<JdSearchResult>('/jds/search', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: JD_SEARCH_TIMEOUT_MS,
+  })
 }
 
 /** 生成未落库的 JD 预览；URL 模式内建 Fetch → Search 兜底。 */
 export async function previewJd(payload: JdPreviewPayload): Promise<JdPreview> {
   const raw = await request<Omit<JdPreview, 'structured'> & { structured?: JdStructuredDto | null }>(
     '/jds/preview',
-    { method: 'POST', body: payload },
+    { method: 'POST', body: payload, timeoutMs: JD_PREVIEW_TIMEOUT_MS },
   )
   return { ...raw, structured: mapStructured(raw.structured) }
 }
@@ -147,6 +152,7 @@ export async function matchJd(jdId: string, resumeId: string): Promise<JdMatch> 
     await request<JdMatchDto>(`/jds/${encodeURIComponent(jdId)}/match`, {
       method: 'POST',
       body: { resumeId },
+      timeoutMs: SYNC_AI_TIMEOUT_MS,
     }),
   )
 }

@@ -175,6 +175,21 @@ class NotifyServiceTest {
         verify(orderRepository, never()).markPaid(anyString(), anyString(), any());
     }
 
+    @Test
+    void unexpectedParseFailureIsConvertedAndAudited() {
+        when(channel.parseNotify(any(), anyString()))
+                .thenThrow(new com.offercoach.pay.service.crypto.Pem.PemException("回调密文解密失败"));
+
+        assertThatThrownBy(() -> service.handle(ChannelCode.WECHAT, Map.of(), "{}"))
+                .isInstanceOf(PayException.class)
+                .satisfies(exception -> assertThat(((PayException) exception).kind())
+                        .isEqualTo(com.offercoach.pay.service.error.PayErrorKind.VALIDATION_FAILED));
+
+        verify(orderRepository)
+                .recordNotify(isNull(), eq("wechat"), isNull(), isNull(), eq(false), eq(false), anyString());
+        verify(orderRepository, never()).markPaid(anyString(), anyString(), any());
+    }
+
     private static PaymentChannel.ChannelNotify notify(boolean paid, Integer amountCents) {
         return notify(paid, amountCents, "WX-1");
     }

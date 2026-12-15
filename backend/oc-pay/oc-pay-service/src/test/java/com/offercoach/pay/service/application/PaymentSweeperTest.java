@@ -1,6 +1,7 @@
 package com.offercoach.pay.service.application;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.offercoach.pay.service.application.port.PaymentOrderRepository;
+import com.offercoach.pay.service.application.port.PaymentRefundRepository;
 import com.offercoach.pay.service.channel.ChannelRegistry;
 import com.offercoach.pay.service.channel.PaymentChannel;
 import com.offercoach.pay.service.config.PayOpsProperties;
@@ -17,6 +19,8 @@ import com.offercoach.pay.service.domain.ChannelCode;
 import com.offercoach.pay.service.domain.OrderStatus;
 import com.offercoach.pay.service.domain.PaymentExceptionKind;
 import com.offercoach.pay.service.domain.PaymentOrder;
+import com.offercoach.pay.service.domain.PaymentRefund;
+import com.offercoach.pay.service.domain.RefundStatus;
 import com.offercoach.pay.service.error.PayErrorKind;
 import com.offercoach.pay.service.error.PayException;
 import java.time.Instant;
@@ -33,6 +37,7 @@ import org.junit.jupiter.api.Test;
 class PaymentSweeperTest {
 
     private PaymentOrderRepository orderRepository;
+    private PaymentRefundRepository refundRepository;
     private ChannelRegistry registry;
     private EntitlementNotifier notifier;
     private PaymentExceptionRecorder exceptions;
@@ -42,13 +47,15 @@ class PaymentSweeperTest {
     @BeforeEach
     void setUp() {
         orderRepository = mock(PaymentOrderRepository.class);
+        refundRepository = mock(PaymentRefundRepository.class);
         registry = mock(ChannelRegistry.class);
         notifier = mock(EntitlementNotifier.class);
         exceptions = mock(PaymentExceptionRecorder.class);
         channel = mock(PaymentChannel.class);
         when(registry.find(ChannelCode.WECHAT)).thenReturn(channel);
         when(channel.available()).thenReturn(true);
-        sweeper = new PaymentSweeper(orderRepository, registry, notifier, exceptions, new PayOpsProperties());
+        sweeper = new PaymentSweeper(
+                orderRepository, refundRepository, registry, notifier, exceptions, new PayOpsProperties());
     }
 
     @Test
@@ -197,6 +204,156 @@ class PaymentSweeperTest {
                         eq(3900),
                         eq(ChannelCode.WECHAT),
                         isNull());
+    }
+
+    @Test
+    void rotatesUnconfirmedExpiredOrderToQueueTail() {
+        PaymentOrder order = order(Instant.now().minus(1, ChronoUnit.MINUTES));
+        when(orderRepository.findExpired(100)).thenReturn(List.of(order));
+        when(channel.query(order)).thenReturn(new PaymentChannel.ChannelOrderState(false, null, null, "NOTPAY", null));
+        when(channel.close(order)).thenReturn(false);
+
+        sweeper.sweep();
+
+        verify(orderRepository).touch("OC-TEST");
+    }
+
+    @Test
+    void rotatesReconcileCandidateAfterAttempt() {
+        PaymentOrder order = order(Instant.now().plus(20, ChronoUnit.MINUTES));
+        when(orderRepository.findReconcileCandidates(any(), eq(100))).thenReturn(List.of(order));
+        when(channel.query(order)).thenReturn(new PaymentChannel.ChannelOrderState(false, null, null, "NOTPAY", null));
+
+        sweeper.sweep();
+
+        verify(orderRepository).touch("OC-TEST");
+    }
+
+    @Test
+    void retriesStaleCreatedRefundIdempotentlyAndFinalizesOrder() {
+        PaymentOrder paid = paidOrder();
+        PaymentRefund refund =
+                refund("RF-1", paid.orderNo(), 3900, Instant.now().minus(5, ChronoUnit.MINUTES));
+        when(refundRepository.findStaleCreated(any(), eq(100))).thenReturn(List.of(refund));
+        when(orderRepository.findByOrderNo(paid.orderNo())).thenReturn(java.util.Optional.of(paid));
+        when(channel.refund(paid, refund)).thenReturn(new PaymentChannel.RefundOutcome(true, "WX-RF-1", "SUCCESS", ""));
+        when(refundRepository.completeSuccess("RF-1", "WX-RF-1", paid.orderNo()))
+                .thenReturn(true);
+
+        sweeper.sweep();
+
+        verify(refundRepository).completeSuccess("RF-1", "WX-RF-1", paid.orderNo());
+        verify(refundRepository, never()).failAndRelease(anyString(), any(), anyString(), anyInt());
+        verify(refundRepository, never()).touch(anyString());
+    }
+
+    @Test
+    void releasesReservationWhenStaleRefundRejectedByChannel() {
+        PaymentOrder paid = paidOrder();
+        PaymentRefund refund =
+                refund("RF-2", paid.orderNo(), 3900, Instant.now().minus(5, ChronoUnit.MINUTES));
+        when(refundRepository.findStaleCreated(any(), eq(100))).thenReturn(List.of(refund));
+        when(orderRepository.findByOrderNo(paid.orderNo())).thenReturn(java.util.Optional.of(paid));
+        when(channel.refund(paid, refund)).thenReturn(new PaymentChannel.RefundOutcome(false, null, "FAILED", "余额不足"));
+        when(refundRepository.failAndRelease("RF-2", null, paid.orderNo(), 3900))
+                .thenReturn(true);
+
+        sweeper.sweep();
+
+        verify(refundRepository).failAndRelease("RF-2", null, paid.orderNo(), 3900);
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+    }
+
+    @Test
+    void touchesStaleRefundWhenReplayThrows() {
+        PaymentOrder paid = paidOrder();
+        PaymentRefund refund =
+                refund("RF-3", paid.orderNo(), 3900, Instant.now().minus(5, ChronoUnit.MINUTES));
+        when(refundRepository.findStaleCreated(any(), eq(100))).thenReturn(List.of(refund));
+        when(orderRepository.findByOrderNo(paid.orderNo())).thenReturn(java.util.Optional.of(paid));
+        when(channel.refund(paid, refund)).thenThrow(new PayException(PayErrorKind.UPSTREAM_FAILED, "超时"));
+
+        sweeper.sweep();
+
+        verify(refundRepository).touch("RF-3");
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+        verify(refundRepository, never()).failAndRelease(anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void releasesReservationWhenChannelDefinitivelyRejectsRefund() {
+        PaymentOrder paid = paidOrder();
+        PaymentRefund refund =
+                refund("RF-4", paid.orderNo(), 3900, Instant.now().minus(5, ChronoUnit.MINUTES));
+        when(refundRepository.findStaleCreated(any(), eq(100))).thenReturn(List.of(refund));
+        when(orderRepository.findByOrderNo(paid.orderNo())).thenReturn(java.util.Optional.of(paid));
+        when(channel.refund(paid, refund)).thenThrow(new PayException(PayErrorKind.CHANNEL_REJECTED, "退款金额超过可退余额"));
+        when(refundRepository.failAndRelease("RF-4", null, paid.orderNo(), 3900))
+                .thenReturn(true);
+
+        sweeper.sweep();
+
+        verify(refundRepository).failAndRelease("RF-4", null, paid.orderNo(), 3900);
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+        verify(refundRepository, never()).touch("RF-4");
+    }
+
+    @Test
+    void doesNotDoubleReleaseWhenAnotherActorAlreadyFinalizedRefund() {
+        PaymentOrder paid = paidOrder();
+        PaymentRefund refund =
+                refund("RF-5", paid.orderNo(), 3900, Instant.now().minus(5, ChronoUnit.MINUTES));
+        when(refundRepository.findStaleCreated(any(), eq(100))).thenReturn(List.of(refund));
+        when(orderRepository.findByOrderNo(paid.orderNo())).thenReturn(java.util.Optional.of(paid));
+        when(channel.refund(paid, refund)).thenReturn(new PaymentChannel.RefundOutcome(false, null, "FAILED", "余额不足"));
+        when(refundRepository.failAndRelease("RF-5", null, paid.orderNo(), 3900))
+                .thenReturn(false);
+
+        sweeper.sweep();
+
+        verify(refundRepository).failAndRelease("RF-5", null, paid.orderNo(), 3900);
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+    }
+
+    private static PaymentOrder paidOrder() {
+        Instant now = Instant.now();
+        return new PaymentOrder(
+                1L,
+                "OC-TEST",
+                1L,
+                "PRO",
+                "专业版",
+                3900,
+                "CNY",
+                ChannelCode.WECHAT,
+                OrderStatus.PAID,
+                "WX-1",
+                null,
+                "weixin://qr",
+                "key-1",
+                "NOTIFIED",
+                1,
+                now.plus(30, ChronoUnit.MINUTES),
+                now,
+                null,
+                0,
+                now,
+                now);
+    }
+
+    private static PaymentRefund refund(String refundNo, String orderNo, int amountCents, Instant updatedAt) {
+        return new PaymentRefund(
+                1L,
+                refundNo,
+                orderNo,
+                1L,
+                amountCents,
+                RefundStatus.CREATED,
+                null,
+                "重复购买",
+                "r-" + refundNo,
+                updatedAt,
+                updatedAt);
     }
 
     private static PaymentOrder order(Instant expiresAt) {

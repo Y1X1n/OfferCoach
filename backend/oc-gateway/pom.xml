@@ -12,6 +12,10 @@
   <artifactId>oc-gateway</artifactId>
   <name>oc-gateway</name>
 
+  <properties>
+    <jacoco.line.minimum>0.70</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

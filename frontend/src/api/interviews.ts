@@ -20,6 +20,7 @@ import type {
 import { request, requestBlob } from './client'
 import type { FeedbackStatus } from '@/utils/feedbackStatus'
 import { toPage } from './normalize'
+import { ASR_TIMEOUT_MS, TTS_TIMEOUT_MS } from './timeouts'
 
 interface InterviewDto {
   id: string
@@ -284,6 +285,7 @@ export async function submitVoiceAnswer(
     method: 'POST',
     body: form,
     idempotencyKey,
+    timeoutMs: ASR_TIMEOUT_MS,
   })
   return {
     answerId: res.answerId,
@@ -302,7 +304,7 @@ export async function fetchQuestionSpeech(
 ): Promise<Blob> {
   const { blob } = await requestBlob(
     `/interviews/${encodeURIComponent(interviewId)}/questions/${encodeURIComponent(questionId)}/speech`,
-    { query: voiceId ? { voiceId } : undefined },
+    { query: voiceId ? { voiceId } : undefined, timeoutMs: TTS_TIMEOUT_MS },
   )
   return blob
 }

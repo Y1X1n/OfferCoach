@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 本地一键启动 oc-app（8081）、oc-gateway（8080）与三个 AI 工具服务（8094/8095/8096）。
+# 本地一键启动 oc-app（8081）、oc-gateway（8080）、oc-pay（8099）与五个 AI 工具服务（8094-8098）。
 # 日志写入 backend/.local/；Ctrl+C 或退出时由 trap 停止本次启动的进程。
+# 可用 MVN_BIN 指定 Maven 可执行文件（默认使用 PATH 中的 mvn）；JAVA_HOME 未设置时使用 PATH 中的 java。
 # 极端情况下（Windows 下 Maven 派生的 java 子进程未被回收）需手动结束残留进程。
 set -euo pipefail
 
@@ -30,30 +31,38 @@ if [ -f "$ROOT/.env" ]; then
   set +a
 fi
 
-JAVA_HOME="${JAVA_HOME:-E:/Develop/JDK21}"
-MVN_BIN="${MVN_BIN:-E:/tools/apache-maven-3.9.9/bin/mvn}"
+JAVA_HOME="${JAVA_HOME:-}"
+MVN_BIN="${MVN_BIN:-}"
 
-# Git Bash 下统一为 /x/... 路径，兼容 Windows 风格 JAVA_HOME
+# Git Bash 下统一为 /x/... 路径，兼容 Windows 风格 JAVA_HOME / MVN_BIN
 if command -v cygpath >/dev/null 2>&1; then
-  JAVA_HOME="$(cygpath -u "$JAVA_HOME")"
-  MVN_BIN="$(cygpath -u "$MVN_BIN")"
+  [ -n "$JAVA_HOME" ] && JAVA_HOME="$(cygpath -u "$JAVA_HOME")"
+  [ -n "$MVN_BIN" ] && MVN_BIN="$(cygpath -u "$MVN_BIN")"
 fi
-export JAVA_HOME
 
 # ---- 1. JDK 21 / Maven ----
+if [ -z "$JAVA_HOME" ]; then
+  if command -v java >/dev/null 2>&1; then
+    JAVA_BIN="$(command -v java)"
+    JAVA_HOME="$(cd "$(dirname "$JAVA_BIN")/.." && pwd)"
+  else
+    die "未找到 java：请设置 JAVA_HOME 或将 java 加入 PATH"
+  fi
+fi
 JAVA_BIN="$JAVA_HOME/bin/java"
 [ -x "$JAVA_BIN" ] || die "未找到 java：$JAVA_BIN（请设置 JAVA_HOME）"
+export JAVA_HOME
 JAVA_VERSION="$("$JAVA_BIN" -version 2>&1 | awk -F'"' '/version/ {print $2; exit}')"
 case "$JAVA_VERSION" in
   21.*) ;;
   *) die "需要 JDK 21，当前为 ${JAVA_VERSION:-未知}" ;;
 esac
 
-if [ ! -x "$MVN_BIN" ]; then
+if [ -z "$MVN_BIN" ] || [ ! -x "$MVN_BIN" ]; then
   if command -v mvn >/dev/null 2>&1; then
     MVN_BIN="$(command -v mvn)"
   else
-    die "未找到 Maven：$MVN_BIN（可用 MVN_BIN 指定）"
+    die "未找到 Maven：请安装 mvn 并加入 PATH，或用 MVN_BIN 指定"
   fi
 fi
 

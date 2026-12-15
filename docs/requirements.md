@@ -1,9 +1,10 @@
 # OfferCoach 需求索引
 
-> 状态：评审中 ｜ 版本：v1.2 ｜ 更新：2026-11-13
+> 状态：评审中 ｜ 版本：v1.3 ｜ 更新：2026-12-15
 > 定位：本文登记**平台功能需求**（一条需求一行），是“做什么 / 不做什么 / 哪个版本做”的唯一事实源。
 > 业务规则、状态机、验收细节在 [design/product-requirements.md](design/product-requirements.md)；设计与实现走链接，不在本文展开。
 > 待决事项见 [README.md](README.md) §4。
+> **实现现状提示（2026-12-15）**：部分需求仍是目标态或已变更实现方式——RAG 混合检索/向量化/评测（R-32、R-71、R-76、R-81）未实现（题库检索为岗位族 + 关键词 + 字符 bigram，无向量库）；评分已改为异步反馈 + 轮询（R-40、R-46 的 SSE 兼容端点默认关闭）；Prompt 回滚（R-72）未实现；A/B 运行时（R-73）未接入；服务端 PDF 导出（R-56）未实现（前端浏览器打印）；支付（R-63/64）已实现但真实渠道待生产启用。详见 [README.md](../README.md) 与 [architecture.md](design/architecture.md)。
 
 ## 0. 产品概述
 
@@ -26,12 +27,12 @@ OfferCoach 面向求职者：上传简历 + 目标岗位 JD，生成针对性模
 │   └── 流水 QuotaLedger（1:N）
 └── 订阅 UserSubscription（1:N，最多 1 个 ACTIVE）
 
-题库 QuestionBank（1:N 块）
-└── 向量块 QuestionChunk（Milvus，按 question_id 聚合）
+题库 QuestionBank（+ 导入批次 QuestionImportBatch；无向量化 / 无 QuestionChunk）
 
 PromptTemplate（1:N）→ PromptVersion（不可变）
-ABExperiment（1:N）→ ABAssignment（用户粘性分桶）
-AICallLog（按调用记录，按月分区）
+ABExperiment（1:N）→ ABAssignment（仅 CRUD，未接运行时）
+AICallLog（按调用记录，普通表未分区）
+PaymentOrder / PaymentRefund / PaymentEntitlement / PaymentException（支付域）
 ```
 
 ## 2. 账号与用户
@@ -71,7 +72,7 @@ AICallLog（按调用记录，按月分区）
 |---|---|---|---|---|
 | R-30 | 创建会话：选择简历/JD、题量/难度/风格/作答方式/时限 | P0 | MVP | PRD §6.4 |
 | R-31 | 出题配比（专业深度/项目/行为/岗位匹配）与难度阶梯 | P0 | MVP | PRD §6.4 |
-| R-32 | RAG 题库检索：混合检索 + 重排；≥60% 题目来自题库 | P0 | MVP | PRD §6.4 |
+| R-32 | 题库检索：岗位族候选 + 关键词 / 字符 bigram 打分；≥60% 题目来自题库（历史规划为混合检索 + 重排，未采用向量库） | P0 | MVP | PRD §6.4 |
 | R-33 | 每题记录来源、检索证据与 `whyThisQuestion` | P0 | MVP | PRD §6.4 |
 | R-34 | 逐题作答、跳过、暂停/恢复、主动放弃 | P0 | MVP | PRD §6.4 |
 | R-35 | 并发限制：同一用户仅 1 个未结束会话 | P0 | MVP | PRD §6.4 |
@@ -84,7 +85,7 @@ AICallLog（按调用记录，按月分区）
 
 | # | 需求 | 优先级 | 版本 | 来源 |
 |---|---|---|---|---|
-| R-40 | 提交回答后建立 SSE，流式返回反馈 | P0 | MVP | PRD §6.5 |
+| R-40 | 提交回答后异步生成反馈，前端轮询获取结果（SSE 兼容端点保留但默认关闭） | P0 | MVP | PRD §6.5 |
 | R-41 | 五维评分（内容/结构/深度/匹配/语言），单题 0–10 | P0 | MVP | PRD §6.5 |
 | R-42 | 反馈含 ≥2 条优点、≥2 条改进、≥1 条原文证据 | P0 | MVP | PRD §6.5 |
 | R-43 | 建议改写（PRO 权益；FREE 返回 null） | P1 | V1.1 | PRD §6.5 |
@@ -122,20 +123,20 @@ AICallLog（按调用记录，按月分区）
 | # | 需求 | 优先级 | 版本 | 来源 |
 |---|---|---|---|---|
 | R-70 | 题库 CRUD、批量导入、发布/归档 | P0 | MVP | PRD §6.8 |
-| R-71 | 题库向量化、增量更新、全量重建与别名切换 | P0 | MVP | PRD §6.8 |
-| R-72 | Prompt 模板、不可变版本、发布/回滚 | P0 | MVP | PRD §6.8 |
-| R-73 | Prompt A/B：稳定分桶、护栏、指标对比 | P1 | MVP | PRD §6.8 |
+| R-71 | 题库向量化、增量更新、全量重建与别名切换（**未实现 / 规划**：当前无向量库与 embedding） | P0 | MVP | PRD §6.8 |
+| R-72 | Prompt 模板、不可变版本、发布/回滚（发布已实现；**回滚 / 评测未实现**） | P0 | MVP | PRD §6.8 |
+| R-73 | Prompt A/B：稳定分桶、护栏、指标对比（**未实现**：仅实验 CRUD，未接运行时） | P1 | MVP | PRD §6.8 |
 | R-74 | AI 调用日志：按用户/会话/场景/模型筛选 | P0 | MVP | PRD §6.8 |
 | R-75 | 核心看板：DAU、完成率、TTFT、成本、错误率 | P1 | V1.1 | PRD §6.8 |
-| R-76 | 评测任务：RAG 召回、评分一致性 | P1 | V1.1 | PRD §6.8 |
+| R-76 | 评测任务：RAG 召回、评分一致性（**未实现 / 规划**） | P1 | V1.1 | PRD §6.8 |
 | R-77 | 审计日志：管理端写操作前后值 | P1 | MVP | PRD §9 |
 
 ## 10. 非功能需求
 
 | # | 需求 | 目标 | 验证 |
 |---|---|---|---|
-| R-80 | 评分流首 Token | P95 < 1000ms | [dev/testing.md](dev/testing.md) §6 |
-| R-81 | RAG 检索质量 | Recall@5 ≥ 0.85，nDCG@10 ≥ 0.80 | [design/ai-and-prompts.md](design/ai-and-prompts.md) §12 |
+| R-80 | 反馈生成（历史为首 Token） | 目标 P95 < 1000ms（现行已改轮询，SSE 默认关闭） | [dev/testing.md](dev/testing.md) §6 |
+| R-81 | 题库检索质量（**未实现评测**） | 历史目标 Recall@5 ≥ 0.85，nDCG@10 ≥ 0.80；当前无向量/评测 | [design/ai-and-prompts.md](design/ai-and-prompts.md) §12（历史稿） |
 | R-82 | 单场成本 | ≤ ¥0.30（配置单价） | 调用日志聚合 |
 | R-83 | 普通 API | P95 < 300ms | k6 压测 |
 | R-84 | 可用性 | 99.5%/月，AI 故障可降级 | 监控与演练 |

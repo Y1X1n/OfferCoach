@@ -42,6 +42,7 @@ public class PaySafetyValidator implements InitializingBean {
     public void afterPropertiesSet() {
         Set<String> profiles = effectiveProfiles(environment);
         boolean exempt = profiles.stream().anyMatch(EXEMPT_PROFILES::contains);
+        boolean prod = profiles.contains("prod");
         boolean mockEnabled = channels.getMock().isEnabled();
         boolean realChannel =
                 channels.getWechat().isEnabled() || channels.getAlipay().isEnabled();
@@ -72,6 +73,25 @@ public class PaySafetyValidator implements InitializingBean {
         // 渠道地址必须 https：对账会拿渠道响应去 markPaid 并发额度，http 等于把 TLS 屏障去掉。
         requireHttps("oc.pay.channels.wechat.api-base-url", channels.getWechat().getApiBaseUrl());
         requireHttps("oc.pay.channels.alipay.gateway-url", channels.getAlipay().getGatewayUrl());
+        PayChannelProperties.Alipay alipay = channels.getAlipay();
+        if (alipay.isEnabled() && missing(alipay.getAlipayPublicKeyPath()) && missing(alipay.getAlipayPublicKeyPem())) {
+            if (prod) {
+                throw new IllegalStateException(
+                        "生产环境启用支付宝渠道必须配置支付宝公钥（oc.pay.channels.alipay.alipay-public-key-*），否则回调验签无法完成");
+            }
+            log.warn("已启用支付宝渠道但未配置支付宝公钥，回调验签与可用性判断将失败");
+        }
+        PayChannelProperties.Wechat wechat = channels.getWechat();
+        if (wechat.isEnabled()
+                && missing(wechat.getPlatformCertPath())
+                && missing(wechat.getPlatformPublicKeyPath())
+                && missing(wechat.getPlatformPublicKeyPem())) {
+            if (prod) {
+                throw new IllegalStateException(
+                        "生产环境启用微信支付必须配置平台证书或平台公钥（oc.pay.channels.wechat.platform-*），否则响应与回调验签无法完成");
+            }
+            log.warn("已启用微信支付但未配置平台证书/平台公钥，响应与回调验签及可用性判断将失败");
+        }
         log.info("支付安全配置校验通过（profile={}）", profiles);
     }
 
@@ -90,5 +110,9 @@ public class PaySafetyValidator implements InitializingBean {
             profiles.addAll(Arrays.asList(environment.getDefaultProfiles()));
         }
         return profiles;
+    }
+
+    private static boolean missing(String value) {
+        return value == null || value.isBlank();
     }
 }

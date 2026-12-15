@@ -88,6 +88,118 @@ class OrderServiceTest {
     }
 
     @Test
+    void createOrderRejectsTooLongIdempotencyKey() {
+        String longKey = "k".repeat(129);
+
+        assertThatThrownBy(() -> service.createOrder(
+                        new PayDtos.CreateOrderRequest(1L, "PRO", "专业版", 3900, "CNY", "wechat", longKey, null)))
+                .isInstanceOf(PayException.class);
+        verify(orderRepository, never()).insert(any());
+    }
+
+    @Test
+    void refundKeepsCreatedReservationWhenChannelThrows() {
+        PaymentOrder paid = order(OrderStatus.PAID, 1000, "WX-1");
+        when(orderRepository.lockByOrderNo("OC-TEST")).thenReturn(Optional.of(paid));
+        when(refundRepository.findByOrderIdempotency("OC-TEST", "r9")).thenReturn(Optional.empty());
+        when(refundRepository.insertIfAbsent(any())).thenReturn(true);
+        when(orderRepository.reserveRefundAmount("OC-TEST", 2000)).thenReturn(true);
+        when(registry.require(ChannelCode.WECHAT)).thenReturn(wechat);
+        when(wechat.refund(any(), any())).thenThrow(new RuntimeException("socket timeout"));
+
+        assertThatThrownBy(() -> service.refund(1L, "OC-TEST", new PayDtos.RefundRequest(2000, "部分退款", "r9")))
+                .isInstanceOf(PayException.class);
+
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+        verify(refundRepository, never()).failAndRelease(anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void refundSuccessAtomicallyCompletesRefundAndFinalizesOrder() {
+        PaymentOrder paid = order(OrderStatus.PAID, 1000, "WX-1");
+        PaymentRefund success = new PaymentRefund(
+                7L,
+                "RF-SUCCESS",
+                "OC-TEST",
+                1L,
+                2000,
+                RefundStatus.SUCCESS,
+                "WX-RF-1",
+                "部分退款",
+                "r10",
+                Instant.now(),
+                Instant.now());
+        when(orderRepository.lockByOrderNo("OC-TEST")).thenReturn(Optional.of(paid));
+        when(refundRepository.findByOrderIdempotency("OC-TEST", "r10"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(success));
+        when(refundRepository.insertIfAbsent(any())).thenReturn(true);
+        when(orderRepository.reserveRefundAmount("OC-TEST", 2000)).thenReturn(true);
+        when(registry.require(ChannelCode.WECHAT)).thenReturn(wechat);
+        when(wechat.refund(any(), any())).thenReturn(new PaymentChannel.RefundOutcome(true, "WX-RF-1", "SUCCESS", ""));
+        when(refundRepository.completeSuccess(anyString(), eq("WX-RF-1"), eq("OC-TEST")))
+                .thenReturn(true);
+
+        PayDtos.RefundView view = service.refund(1L, "OC-TEST", new PayDtos.RefundRequest(2000, "部分退款", "r10"));
+
+        assertThat(view.status()).isEqualTo("SUCCESS");
+        verify(refundRepository).completeSuccess(anyString(), eq("WX-RF-1"), eq("OC-TEST"));
+        verify(refundRepository, never()).failAndRelease(anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void refundFailureAtomicallyReleasesReservationAndThrows() {
+        PaymentOrder paid = order(OrderStatus.PAID, 1000, "WX-1");
+        when(orderRepository.lockByOrderNo("OC-TEST")).thenReturn(Optional.of(paid));
+        when(refundRepository.findByOrderIdempotency("OC-TEST", "r11")).thenReturn(Optional.empty());
+        when(refundRepository.insertIfAbsent(any())).thenReturn(true);
+        when(orderRepository.reserveRefundAmount("OC-TEST", 2000)).thenReturn(true);
+        when(registry.require(ChannelCode.WECHAT)).thenReturn(wechat);
+        when(wechat.refund(any(), any())).thenReturn(new PaymentChannel.RefundOutcome(false, null, "FAILED", "余额不足"));
+        when(refundRepository.failAndRelease(anyString(), any(), eq("OC-TEST"), eq(2000)))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.refund(1L, "OC-TEST", new PayDtos.RefundRequest(2000, "部分退款", "r11")))
+                .isInstanceOf(PayException.class)
+                .hasMessageContaining("余额不足");
+        verify(refundRepository).failAndRelease(anyString(), any(), eq("OC-TEST"), eq(2000));
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+    }
+
+    @Test
+    void refundReturnsSuccessWhenConcurrentPathAlreadyFinalized() {
+        PaymentOrder paid = order(OrderStatus.PAID, 1000, "WX-1");
+        PaymentRefund success = new PaymentRefund(
+                7L,
+                "RF-CONCURRENT",
+                "OC-TEST",
+                1L,
+                2000,
+                RefundStatus.SUCCESS,
+                "WX-RF-C",
+                "部分退款",
+                "r12",
+                Instant.now(),
+                Instant.now());
+        when(orderRepository.lockByOrderNo("OC-TEST")).thenReturn(Optional.of(paid));
+        when(refundRepository.findByOrderIdempotency("OC-TEST", "r12"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(success));
+        when(refundRepository.insertIfAbsent(any())).thenReturn(true);
+        when(orderRepository.reserveRefundAmount("OC-TEST", 2000)).thenReturn(true);
+        when(registry.require(ChannelCode.WECHAT)).thenReturn(wechat);
+        when(wechat.refund(any(), any())).thenReturn(new PaymentChannel.RefundOutcome(false, null, "FAILED", "超时"));
+        when(refundRepository.failAndRelease(anyString(), any(), eq("OC-TEST"), eq(2000)))
+                .thenReturn(false);
+
+        PayDtos.RefundView view = service.refund(1L, "OC-TEST", new PayDtos.RefundRequest(2000, "部分退款", "r12"));
+
+        assertThat(view.status()).isEqualTo("SUCCESS");
+        verify(refundRepository).failAndRelease(anyString(), any(), eq("OC-TEST"), eq(2000));
+        verify(refundRepository, never()).completeSuccess(anyString(), any(), anyString());
+    }
+
+    @Test
     void createOrderRejectsChannelNotAvailable() {
         when(orderRepository.findByUserIdempotency(1L, "key-2")).thenReturn(Optional.empty());
         when(registry.require(ChannelCode.ALIPAY)).thenReturn(wechat);

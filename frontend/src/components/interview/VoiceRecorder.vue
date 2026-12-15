@@ -27,6 +27,7 @@ const levels = ref<number[]>(Array.from({ length: WAVE_BARS }, () => 0))
 let handle: RecorderHandle | null = null
 let latestLevel = 0
 let waveTimer = 0
+let disposed = false
 
 const elapsedText = computed(() => {
   const total = Math.floor(elapsedMs.value / 1000)
@@ -49,6 +50,7 @@ function pushBar(): void {
 }
 
 function startWave(): void {
+  stopWave()
   resetLevels()
   waveTimer = window.setInterval(pushBar, 60)
 }
@@ -65,7 +67,7 @@ function barHeight(level: number): string {
 async function begin(): Promise<void> {
   try {
     requesting.value = true
-    handle = await startRecording(
+    const started = await startRecording(
       (tick) => {
         elapsedMs.value = tick
         if (tick >= maxSeconds.value * 1000) void finish()
@@ -75,10 +77,17 @@ async function begin(): Promise<void> {
         latestLevel = level
       },
     )
+    // 等待权限/初始化期间组件可能已卸载（此时 cancel() 还没有句柄可用）：立即释放刚拿到的录音资源。
+    if (disposed) {
+      started.cancel()
+      return
+    }
+    handle = started
     elapsedMs.value = 0
     recording.value = true
     startWave()
   } catch (cause) {
+    if (disposed) return
     const message =
       cause instanceof DOMException && cause.name === 'NotAllowedError'
         ? '麦克风权限被拒绝，请在浏览器设置中允许后重试'
@@ -131,7 +140,10 @@ function cancel(): void {
   resetLevels()
 }
 
-onBeforeUnmount(cancel)
+onBeforeUnmount(() => {
+  disposed = true
+  cancel()
+})
 
 defineExpose({ cancel })
 </script>

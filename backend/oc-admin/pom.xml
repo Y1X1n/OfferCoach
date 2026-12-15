@@ -12,6 +12,10 @@
   <artifactId>oc-admin</artifactId>
   <name>oc-admin</name>
 
+  <properties>
+    <jacoco.line.minimum>0.04</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

@@ -9,6 +9,10 @@ import com.offercoach.identity.domain.quota.SubscriptionPlan;
 import com.offercoach.pay.api.PayDtos;
 import com.offercoach.pay.client.PayClientException;
 import com.offercoach.pay.client.PayGateway;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,6 +33,7 @@ public class PaymentOrderService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentOrderService.class);
     private static final String STATUS_CREATED = "CREATED";
+    private static final int MAX_IDEMPOTENCY_KEY = 128;
 
     private final QuotaRepository quotaRepository;
     private final PayGateway payGateway;
@@ -36,6 +41,11 @@ public class PaymentOrderService {
     public OrderResponse create(long userId, String planCode, String channel, String idempotencyKey, String clientIp) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("header", "Idempotency-Key"));
+        }
+        String key = idempotencyKey.strip();
+        if (key.length() > MAX_IDEMPOTENCY_KEY) {
+            throw new BizException(
+                    ErrorCode.VALIDATION_FAILED, Map.of("fields", Map.of("Idempotency-Key", "长度需 <= 128")));
         }
         if (planCode == null || planCode.isBlank()) {
             throw new BizException(ErrorCode.VALIDATION_FAILED, Map.of("field", "planCode"));
@@ -57,13 +67,33 @@ public class PaymentOrderService {
                 plan.priceCents(),
                 "CNY",
                 channel.strip().toLowerCase(Locale.ROOT),
-                "oc:" + userId + ":" + idempotencyKey.strip(),
+                scopedIdempotencyKey(userId, key),
                 clientIp);
         try {
             return OrderResponse.from(payGateway.createOrder(request));
         } catch (PayClientException exception) {
             log.warn("下单失败：userId={} planCode={} reason={}", userId, plan.code(), exception.getMessage());
             throw new BizException(ErrorCode.PAY_UNAVAILABLE, Map.of("reason", exception.getMessage()));
+        }
+    }
+
+    /**
+     * 组合用户作用域的幂等键；拼接后超过列宽（128）时退化为稳定哈希，避免 PG 22001 变成 500。
+     */
+    private static String scopedIdempotencyKey(long userId, String key) {
+        String scoped = "oc:" + userId + ":" + key;
+        if (scoped.length() <= MAX_IDEMPOTENCY_KEY) {
+            return scoped;
+        }
+        return "oc:" + userId + ":" + sha256Hex(key);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 不可用", exception);
         }
     }
 

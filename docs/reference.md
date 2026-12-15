@@ -1,7 +1,8 @@
 # 外部参考与取舍
 
-> 状态：生效 ｜ 版本：v1.2 ｜ 更新：2026-11-07
+> 状态：生效（含历史选型参考）｜ 版本：v1.3 ｜ 更新：2026-12-15
 > 本文记录 OfferCoach 借鉴了哪些外部资料、采纳了什么、否决了什么。技术选型的正式裁决在 [design/architecture.md](design/architecture.md) 的 ADR，本文不重复。
+> 说明：§1.4 与 §2 中部分条目为早期调研参考（Python / LangChain4j / Milvus / RabbitMQ / MinIO / SSE 等已不在现行技术栈）；现状以 architecture.md ADR-014 与 README 为准。
 
 ## 1. 主要借鉴来源
 
@@ -34,7 +35,7 @@
 | 单人开发直推 `main`、不做 PR 评审 | OfferCoach 按多人协作设计，保留 `branch → PR → 独立 review → merge` |
 | “前端服务可关、浏览器不可关”等单机操作偏好 | 属于参考仓库作者的工作习惯，不进入项目规范 |
 | ERP 专用 UI 规则（操作列六档颜色、固定 158px 等） | 业务形态不同；OfferCoach 用自身 Design Token 与交互铁律 |
-| PostgreSQL 18 / RustFS / Sa-Token / Dubbo / Nacos | 参考仓库的选型上下文不同；OfferCoach 用 PG16 / MinIO / JWT / Spring Cloud Gateway |
+| PostgreSQL 18 / RustFS / Sa-Token / Dubbo / Nacos | 参考仓库的选型上下文不同；OfferCoach 用 PG16 / 本地存储卷 / JWT / Spring Cloud Gateway（预留） |
 | 微服务 20+ 仓、一模块一仓 | OfferCoach 先多模块单体，按瓶颈拆分；避免过早分布式 |
 | 中文业务文件名 | 新文档统一小写英文 slug；存量编号文档已迁移，标题保留中文 |
 
@@ -47,21 +48,20 @@
 | [Spring Boot 项目开发规范（CSDN）](https://blog.csdn.net/2301_80035882/article/details/158535778)（2026-03-06） | 前后端分离、REST、接口文档 | 仅佐证复数资源与契约先行；不作为强制依据 |
 
 - 冲突裁决、采纳/适配/不采纳明细见 [reviews/backend-spec-fusion-2026-11-07.md](reviews/backend-spec-fusion-2026-11-07.md)。
-- 关键裁决：保留复数资源与 `/api/v1`；访问分级只做网关策略；Boot 3.3.5 + Cloud 2023.0.3；生产禁 SNAPSHOT。
+- 关键裁决：保留复数资源与 `/api/v1`；访问分级只做网关策略；Boot 4.2.0 + Cloud 2026.0.0 + Jackson 3（早年为 Boot 3.3.5 + Cloud 2023.0.3）；生产禁 SNAPSHOT。
 
 ## 2. 技术参考
 
 | 主题 | 参考 | 用途 |
 |---|---|---|
-| SSE | WHATWG HTML Standard: Server-sent events | 事件格式、重连、`Last-Event-ID` |
-| 向量检索 | Milvus 官方文档：Hybrid Search / RRF / HNSW / Sparse | Collection、索引、混合检索参数 |
-| 前端组件 | shadcn-vue、Reka UI、Tailwind CSS | 组件源码与可访问性基座 |
-| 后端 | Spring Boot、Spring Cloud Gateway、LangChain4j、MyBatis-Plus | 分层、网关、AI 轻量调用、持久化 |
-| AI 编排 | FastAPI、LangChain、pydantic、RAGAS | 流式、结构化输出、RAG 评测 |
-| 数据库 | PostgreSQL 16 官方文档 | JSONB、部分索引、分区、行锁 |
-| 消息 | RabbitMQ Quorum Queues / Publisher Confirms | 报告异步、可靠投递、重试 |
+| SSE（兼容） | WHATWG HTML Standard: Server-sent events | 出题进度 / 兼容评分流；评分主流程已改轮询 |
+| 向量检索（历史未采用） | Milvus 官方文档：Hybrid Search / RRF / HNSW / Sparse | 现无向量库；题库检索为岗位族 + 关键词 + bigram |
+| 前端组件 | Reka UI、Tailwind CSS | 组件源码与可访问性基座 |
+| 后端 | Spring Boot、MyBatis-Plus、Flyway、Spring Cloud Gateway（预留） | 分层、持久化、迁移、预留网关 |
+| AI 调用 | OpenAI 兼容 `/chat/completions`、DeepSeek `/v1/tools` | 对话 / 解析 / 评分 / 报告与工具服务 |
+| 数据库 | PostgreSQL 16 官方文档 | JSONB、部分索引、行锁、扩展 |
 | 安全 | OWASP Top 10、OWASP ASVS | 认证、越权、注入、上传、SSRF |
-| 观测 | OpenTelemetry、Prometheus、Grafana、Loki | Trace / Metrics / Logs |
+| 观测（规划） | Prometheus、Grafana、OpenTelemetry、Loki | 当前仅 Actuator / Micrometer / 结构化日志 |
 | 规范 | Conventional Commits、SemVer | 提交与版本号 |
 
 > 以上仅作工程参考；具体版本与用法以各项目锁定版本为准。文档不复制大段官方内容，只记录本项目采用的参数与约束。

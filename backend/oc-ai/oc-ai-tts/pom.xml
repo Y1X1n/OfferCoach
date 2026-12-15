@@ -13,6 +13,10 @@
   <name>oc-ai-tts</name>
   <description>语音合成服务：文本 → 音频（DeepSeek /v1/tools/tts）</description>
 
+  <properties>
+    <jacoco.line.minimum>0.45</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

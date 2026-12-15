@@ -149,8 +149,11 @@ async function exportData(): Promise<void> {
     const link = document.createElement('a')
     link.href = url
     link.download = `offercoach-export-${store.user?.id ?? 'me'}.json`
+    // 先挂载再点击，并延时回收对象 URL：同步 revoke 可能在浏览器真正开始下载前就失效。
+    document.body.appendChild(link)
     link.click()
-    URL.revokeObjectURL(url)
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     toast('数据已开始下载', 'success', '导出文件包含资料、简历、JD、会话、回答与报告。')
   } catch (cause) {
     toast('导出失败', 'error', errorMessage(cause, '请稍后重试'))

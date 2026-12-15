@@ -37,7 +37,8 @@
             <configuration>
               <rules>
                 <!-- 工具服务之间零依赖、各自独立构建与发布；共享能力只放 oc-ai-core。
-                     模块不依赖自身，故对所有子模块统一禁止这五个 artifact 是安全的。 -->
+                     模块不依赖自身，故对所有子模块统一禁止这五个 artifact 是安全的。
+                     同时禁止 AI 工具服务反向依赖业务模块（ADR-011 / PRD §4.3）。 -->
                 <bannedDependencies>
                   <excludes>
                     <exclude>com.offercoach:oc-ai-asr</exclude>
@@ -45,8 +46,16 @@
                     <exclude>com.offercoach:oc-ai-ocr</exclude>
                     <exclude>com.offercoach:oc-ai-search</exclude>
                     <exclude>com.offercoach:oc-ai-fetch</exclude>
+                    <exclude>com.offercoach:oc-identity</exclude>
+                    <exclude>com.offercoach:oc-interview</exclude>
+                    <exclude>com.offercoach:oc-admin</exclude>
+                    <exclude>com.offercoach:oc-app</exclude>
+                    <exclude>com.offercoach:oc-pay</exclude>
+                    <exclude>com.offercoach:oc-pay-core</exclude>
+                    <exclude>com.offercoach:oc-pay-service</exclude>
+                    <exclude>com.offercoach:oc-report-worker</exclude>
                   </excludes>
-                  <message>AI 工具服务之间必须零依赖：共享能力放在 oc-ai-core（ADR-011 / PRD §4.3）</message>
+                  <message>AI 工具服务之间必须零依赖且不得依赖业务模块：共享能力放在 oc-ai-core（ADR-011 / PRD §4.3）</message>
                 </bannedDependencies>
               </rules>
             </configuration>

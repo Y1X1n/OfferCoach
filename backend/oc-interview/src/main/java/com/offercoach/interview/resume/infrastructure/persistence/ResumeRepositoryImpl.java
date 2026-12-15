@@ -100,6 +100,11 @@ public class ResumeRepositoryImpl implements ResumeRepository {
     }
 
     @Override
+    public boolean markParsing(long id) {
+        return resumeMapper.markParsing(id) > 0;
+    }
+
+    @Override
     public List<Long> findStaleParsingIds(OffsetDateTime cutoff, int limit) {
         return resumeMapper.findStaleParsingIds(cutoff, limit);
     }

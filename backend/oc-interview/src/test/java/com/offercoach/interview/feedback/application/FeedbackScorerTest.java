@@ -279,6 +279,39 @@ class FeedbackScorerTest {
         assertThat(result.overallScore().doubleValue()).isLessThanOrEqualTo(4.0);
     }
 
+    @Test
+    void hospitalItQuestionUsesSoftwareTemplatesInsteadOfNursing() {
+        FeedbackScorer.Result result = raw(
+                "我会先梳理 RBAC 权限模型，按医院科室树做数据隔离，接口层统一鉴权，数据库按租户拆索引，并用压测验证并发下的性能。",
+                "如何设计医院信息系统的权限与架构？",
+                List.of("角色权限", "数据隔离", "架构权衡"),
+                List.of("Java", "MySQL"),
+                "DEPTH");
+
+        String feedback = feedbackText(result);
+        assertThat(feedback).contains("技术深度题").doesNotContain("临床依据").doesNotContain("护理");
+    }
+
+    @Test
+    void chaDuiSubstringInTroubleshootQuestionDoesNotTriggerHealthcare() {
+        FeedbackScorer.Result result = raw(
+                "我会先看堆内存快照和对象引用链，定位排查对象与线程持有关系，再结合接口日志和缓存键对比确认根因，最后压测验证。",
+                "线上如何排查对象内存泄漏？",
+                List.of("排查步骤", "根因", "验证"),
+                List.of("Java", "Redis"),
+                "DEPTH");
+
+        String feedback = feedbackText(result);
+        assertThat(feedback).contains("技术深度题").doesNotContain("临床依据").doesNotContain("患者");
+    }
+
+    private static String feedbackText(FeedbackScorer.Result result) {
+        return String.join(" ", result.strengths())
+                + " " + String.join(" ", result.improvements())
+                + " " + result.narrative()
+                + " " + result.evidence().stream().map(item -> item.reason()).collect(Collectors.joining(" "));
+    }
+
     private static FeedbackScorer.Result raw(
             String answer, String question, List<String> references, List<String> jdKeywords, String dimension) {
         return FeedbackScorer.score(

@@ -60,6 +60,7 @@ watch(
     // 遮罩、Esc 等路径也走这里，确保关闭弹窗时旧订单被关闭
     const current = order.value
     resetPayState()
+    clearIdempotencyKey()
     void cancelPendingOrder(current, '关闭支付弹窗')
   },
 )
@@ -70,12 +71,15 @@ onBeforeUnmount(() => {
   void cancelPendingOrder(order.value, '离开页面')
 })
 
-async function begin(): Promise<void> {
+async function begin(options: { preserveKey?: boolean } = {}): Promise<void> {
   // 重新下单前先关掉上一笔未支付订单，避免旧二维码继续可付
+  const previousChannel = channel.value
   const current = order.value
   resetPayState()
-  clearIdempotencyKey()
-  void cancelPendingOrder(current, '重新下单')
+  // 失败后点「重试」必须保留同一幂等键，命中服务端幂等拿回首次订单；
+  // 仅首次打开、切换套餐/渠道或关闭弹窗时清空。
+  if (!options.preserveKey) clearIdempotencyKey()
+  void cancelPendingOrder(current, options.preserveKey ? '重新发起支付' : '重新下单')
   channels.value = []
   channel.value = ''
   message.value = ''
@@ -94,12 +98,20 @@ async function begin(): Promise<void> {
       message.value = '当前没有可用的支付方式，请稍后再试'
       return
     }
-    channel.value = first.channel
+    const restored = options.preserveKey
+      ? enabledChannels.value.find((item) => item.channel === previousChannel)
+      : undefined
+    channel.value = (restored ?? first).channel
     phase.value = 'select'
   } catch (cause) {
     phase.value = 'failed'
     message.value = errorMessage(cause, '支付方式加载失败')
   }
+}
+
+/** 失败态重试：保留「套餐 + 渠道」幂等键，避免超时后重复建单。 */
+async function retry(): Promise<void> {
+  await begin({ preserveKey: true })
 }
 
 function createIdempotencyKey(): string {
@@ -338,6 +350,7 @@ function backToSelect(): void {
 function close(): void {
   const current = order.value
   resetPayState()
+  clearIdempotencyKey()
   emit('update:open', false)
   void cancelPendingOrder(current, '关闭支付弹窗')
 }
@@ -416,7 +429,7 @@ function close(): void {
 
     <div v-else class="space-y-3">
       <Alert variant="warning" title="未能完成支付" :description="message" />
-      <Button @click="begin">重试</Button>
+      <Button @click="retry">重试</Button>
     </div>
 
     <template #footer>

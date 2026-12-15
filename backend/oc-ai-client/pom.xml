@@ -12,6 +12,10 @@
   <artifactId>oc-ai-client</artifactId>
   <name>oc-ai-client</name>
 
+  <properties>
+    <jacoco.line.minimum>0.50</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

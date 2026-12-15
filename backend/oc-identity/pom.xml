@@ -12,6 +12,10 @@
   <artifactId>oc-identity</artifactId>
   <name>oc-identity</name>
 
+  <properties>
+    <jacoco.line.minimum>0.12</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

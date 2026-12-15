@@ -333,6 +333,8 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
     if (!canActOnCurrent.value) return
     const question = currentQuestion.value
     if (!question) return
+    // 已作答/已跳过的题不再重启计时，也不写 oc_timer_*，避免刷新或提交后凭空开始倒计时。
+    if (question.status === 'ANSWERED' || question.status === 'SKIPPED') return
     const now = Date.now()
     const stored = readDeadline(question.id)
     let deadline: number

@@ -1,7 +1,8 @@
 package com.offercoach.pay.service.application.port;
 
 import com.offercoach.pay.service.domain.PaymentRefund;
-import com.offercoach.pay.service.domain.RefundStatus;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -16,5 +17,23 @@ public interface PaymentRefundRepository {
      */
     boolean insertIfAbsent(PaymentRefund refund);
 
-    boolean updateResult(String refundNo, RefundStatus status, String channelRefundId);
+    /**
+     * 在同一事务内把 CREATED 退款收敛为 SUCCESS 并结算订单；仅成功抢占 CREATED→SUCCESS 的调用方返回 true。
+     */
+    boolean completeSuccess(String refundNo, String channelRefundId, String orderNo);
+
+    /**
+     * 在同一事务内把 CREATED 退款收敛为 FAILED 并归还预占金额；仅成功抢占 CREATED→FAILED 的调用方返回 true。
+     */
+    boolean failAndRelease(String refundNo, String channelRefundId, String orderNo, int amountCents);
+
+    /**
+     * 扫描任务：长时间停留在 CREATED 的退款单（渠道中断/异常后待幂等重发）。
+     */
+    List<PaymentRefund> findStaleCreated(Instant updatedBefore, int limit);
+
+    /**
+     * 本轮未能收敛时刷新 updated_at，让扫描队列轮转、避免队首阻塞。
+     */
+    void touch(String refundNo);
 }

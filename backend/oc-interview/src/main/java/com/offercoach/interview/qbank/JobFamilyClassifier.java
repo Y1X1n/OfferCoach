@@ -11,8 +11,10 @@ import java.util.regex.Pattern;
  * 岗位族推断与归一化：把 JD 标题/正文映射到题库的岗位族，并区分技术岗与非技术岗。
  *
  * <p>非技术岗（销售、护理、财务等）不应召回 IT 题库，出题时改走联网检索；
- * 因此这里的误判会直接表现为「给护士出 Java 题」。英文关键词一律按词边界匹配，
- * 避免 {@code email} 命中 {@code ai}、{@code go-to-market} 命中 {@code go} 这类串族。</p>
+ * 因此这里的误判会直接表现为「给护士出 Java 题」。歧义短 ASCII 词按「非字母边界」匹配，
+ * 避免 {@code email} 命中 {@code ai}、{@code go-to-market} 命中 {@code go} 这类串族，
+ * 同时允许数字后缀（{@code Vue3}/{@code Web3}/{@code CSS3}）；其余 ASCII 词用子串匹配，
+ * 避免 {@code SpringBoot}、{@code MySQL8}、{@code Java8} 等复合词失配。</p>
  */
 public final class JobFamilyClassifier {
 
@@ -130,7 +132,8 @@ public final class JobFamilyClassifier {
                             "langchain",
                             "embedding",
                             "多模态",
-                            "ai agent")),
+                            "ai agent",
+                            "aigc")),
             new Rule(
                     "前端",
                     List.of(
@@ -193,6 +196,12 @@ public final class JobFamilyClassifier {
                             "运维",
                             "devops",
                             "sre")));
+
+    /**
+     * 歧义短 ASCII 词：必须按「非字母边界」匹配，避免 ai 命中 maintain/email、go 命中 good、web 命中 cobweb；
+     * 同时允许数字后缀（Vue3 / Web3 / CSS3）。其余 ASCII 词沿用子串匹配，避免 SpringBoot、MySQL8 等失配。
+     */
+    private static final Set<String> AMBIGUOUS_ASCII = Set.of("ai", "go", "qa", "cv", "rag", "web");
 
     private static final Map<String, Pattern> ASCII_PATTERNS = new ConcurrentHashMap<>();
 
@@ -300,14 +309,17 @@ public final class JobFamilyClassifier {
 
     private static boolean matches(String text, String keyword) {
         if (isAscii(keyword)) {
-            return ASCII_PATTERNS
-                    .computeIfAbsent(
-                            keyword,
-                            value -> Pattern.compile(
-                                    "(?<![a-z0-9_])" + Pattern.quote(value) + "(?![a-z0-9_])",
-                                    Pattern.CASE_INSENSITIVE))
-                    .matcher(text)
-                    .find();
+            if (AMBIGUOUS_ASCII.contains(keyword)) {
+                return ASCII_PATTERNS
+                        .computeIfAbsent(
+                                keyword,
+                                value -> Pattern.compile(
+                                        "(?<![a-z])" + Pattern.quote(value) + "(?![a-z])",
+                                        Pattern.CASE_INSENSITIVE))
+                        .matcher(text)
+                        .find();
+            }
+            return text.contains(keyword);
         }
         return text.contains(keyword);
     }

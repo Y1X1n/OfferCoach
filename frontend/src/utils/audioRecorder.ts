@@ -45,88 +45,103 @@ export async function startRecording(
       noiseSuppression: true,
     },
   })
-  const context = new AudioContext()
-  const source = context.createMediaStreamSource(stream)
-  const chunks: Float32Array[] = []
-  const startedAt = performance.now()
-  let stopped = false
+  let context: AudioContext | null = null
 
-  const collect = (input: Float32Array) => {
-    chunks.push(new Float32Array(input))
-    if (onLevel) {
-      let sum = 0
-      for (let i = 0; i < input.length; i += 1) {
-        sum += input[i]! * input[i]!
-      }
-      onLevel(Math.sqrt(sum / input.length))
-    }
-  }
-
-  const sink = context.createGain()
-  sink.gain.value = 0
-
-  let workletNode: AudioWorkletNode | null = null
-  let processorNode: ScriptProcessorNode | null = null
-
-  if (typeof AudioWorkletNode !== 'undefined' && context.audioWorklet) {
-    const processorSource = `
-      class OcRecorder extends AudioWorkletProcessor {
-        process(inputs) {
-          const channel = inputs[0] && inputs[0][0]
-          if (channel) { this.port.postMessage(new Float32Array(channel)) }
-          return true
-        }
-      }
-      registerProcessor('oc-recorder', OcRecorder)
-    `
-    const url = URL.createObjectURL(new Blob([processorSource], { type: 'application/javascript' }))
-    try {
-      await context.audioWorklet.addModule(url)
-      workletNode = new AudioWorkletNode(context, 'oc-recorder')
-      workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => collect(event.data)
-      source.connect(workletNode)
-      workletNode.connect(sink)
-    } finally {
-      URL.revokeObjectURL(url)
-    }
-  } else {
-    processorNode = context.createScriptProcessor(4096, 1, 1)
-    processorNode.onaudioprocess = (event) => collect(event.inputBuffer.getChannelData(0))
-    source.connect(processorNode)
-    processorNode.connect(sink)
-  }
-  sink.connect(context.destination)
-
-  const tickId = window.setInterval(() => {
-    const elapsed = performance.now() - startedAt
-    onTick?.(elapsed)
-    if (elapsed >= maxSeconds * 1000) {
-      void cleanup()
-    }
-  }, 200)
-
-  const cleanup = async () => {
-    if (stopped) return
-    stopped = true
-    window.clearInterval(tickId)
-    workletNode?.port.close()
-    if (processorNode) processorNode.onaudioprocess = null
+  const releaseStream = () => {
     stream.getTracks().forEach((track) => track.stop())
-    await context.close().catch(() => undefined)
   }
 
-  return {
-    stop: async () => {
-      const durationMs = Math.min(maxSeconds * 1000, Math.round(performance.now() - startedAt))
-      await cleanup()
-      const samples = mergeChunks(chunks)
-      const resampled = resample(samples, context.sampleRate, TARGET_SAMPLE_RATE)
-      const wav = encodeWav(resampled, TARGET_SAMPLE_RATE)
-      return { blob: wav, durationMs }
-    },
-    cancel: () => {
-      void cleanup()
-    },
+  try {
+    context = new AudioContext()
+    const activeContext = context
+    const source = activeContext.createMediaStreamSource(stream)
+    const chunks: Float32Array[] = []
+    const startedAt = performance.now()
+    let stopped = false
+
+    const collect = (input: Float32Array) => {
+      chunks.push(new Float32Array(input))
+      if (onLevel) {
+        let sum = 0
+        for (let i = 0; i < input.length; i += 1) {
+          sum += input[i]! * input[i]!
+        }
+        onLevel(Math.sqrt(sum / input.length))
+      }
+    }
+
+    const sink = activeContext.createGain()
+    sink.gain.value = 0
+
+    let workletNode: AudioWorkletNode | null = null
+    let processorNode: ScriptProcessorNode | null = null
+
+    if (typeof AudioWorkletNode !== 'undefined' && activeContext.audioWorklet) {
+      const processorSource = `
+        class OcRecorder extends AudioWorkletProcessor {
+          process(inputs) {
+            const channel = inputs[0] && inputs[0][0]
+            if (channel) { this.port.postMessage(new Float32Array(channel)) }
+            return true
+          }
+        }
+        registerProcessor('oc-recorder', OcRecorder)
+      `
+      const url = URL.createObjectURL(new Blob([processorSource], { type: 'application/javascript' }))
+      try {
+        await activeContext.audioWorklet.addModule(url)
+        workletNode = new AudioWorkletNode(activeContext, 'oc-recorder')
+        workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => collect(event.data)
+        source.connect(workletNode)
+        workletNode.connect(sink)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } else {
+      processorNode = activeContext.createScriptProcessor(4096, 1, 1)
+      processorNode.onaudioprocess = (event) => collect(event.inputBuffer.getChannelData(0))
+      source.connect(processorNode)
+      processorNode.connect(sink)
+    }
+    sink.connect(activeContext.destination)
+
+    const cleanup = async () => {
+      if (stopped) return
+      stopped = true
+      window.clearInterval(tickId)
+      workletNode?.port.close()
+      if (processorNode) processorNode.onaudioprocess = null
+      releaseStream()
+      await activeContext.close().catch(() => undefined)
+    }
+
+    const tickId = window.setInterval(() => {
+      const elapsed = performance.now() - startedAt
+      onTick?.(elapsed)
+      if (elapsed >= maxSeconds * 1000) {
+        void cleanup()
+      }
+    }, 200)
+
+    return {
+      stop: async () => {
+        const durationMs = Math.min(maxSeconds * 1000, Math.round(performance.now() - startedAt))
+        await cleanup()
+        const samples = mergeChunks(chunks)
+        const resampled = resample(samples, activeContext.sampleRate, TARGET_SAMPLE_RATE)
+        const wav = encodeWav(resampled, TARGET_SAMPLE_RATE)
+        return { blob: wav, durationMs }
+      },
+      cancel: () => {
+        void cleanup()
+      },
+    }
+  } catch (error) {
+    // 初始化中途失败（如 addModule / AudioWorkletNode 抛错）必须归还麦克风与音频上下文，
+    // 否则轨道保持占用，用户会看到浏览器录音指示常亮。
+    releaseStream()
+    if (context) await context.close().catch(() => undefined)
+    throw error
   }
 }
 

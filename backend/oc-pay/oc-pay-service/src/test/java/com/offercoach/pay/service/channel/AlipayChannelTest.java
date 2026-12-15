@@ -14,6 +14,7 @@ import com.offercoach.pay.service.error.PayException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeMap;
@@ -44,6 +45,66 @@ class AlipayChannelTest {
     void availableWhenConfigured() {
         assertThat(channel.available()).isTrue();
         assertThat(channel.notifyPath()).isEqualTo("/pay/notify/alipay");
+    }
+
+    @Test
+    void notAvailableWithoutAlipayPublicKey() {
+        PayChannelProperties properties = new PayChannelProperties();
+        PayChannelProperties.Alipay alipay = properties.getAlipay();
+        alipay.setEnabled(true);
+        alipay.setAppId("2021000000000000");
+        alipay.setPrivateKeyPem(keys.privatePem());
+        AlipayChannel noPublicKey = new AlipayChannel(properties, new PayOpsProperties(), mapper, new PayProperties());
+
+        assertThat(noPublicKey.available()).isFalse();
+        assertThatThrownBy(() -> noPublicKey.query(order())).isInstanceOf(PayException.class);
+    }
+
+    @Test
+    void timeoutExpressFollowsOrderExpiresAtWithBounds() {
+        assertThat(AlipayChannel.timeoutExpress(null)).isNull();
+        assertThat(AlipayChannel.timeoutExpress(Instant.now().minusSeconds(60))).isEqualTo("1m");
+        assertThat(AlipayChannel.timeoutExpress(Instant.now().plusSeconds(29 * 60 + 30)))
+                .isEqualTo("30m");
+        assertThat(AlipayChannel.timeoutExpress(Instant.now().plusSeconds(72 * 3600)))
+                .isEqualTo("1440m");
+    }
+
+    @Test
+    void classifiesBusinessCodeAndHttpStatusForRefundConvergence() {
+        assertThat(AlipayChannel.errorKindForBusinessCode("40004")).isEqualTo(PayErrorKind.CHANNEL_REJECTED);
+        assertThat(AlipayChannel.errorKindForBusinessCode("40001")).isEqualTo(PayErrorKind.CHANNEL_REJECTED);
+        assertThat(AlipayChannel.errorKindForBusinessCode("20000")).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+        assertThat(AlipayChannel.errorKindForBusinessCode("")).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+        assertThat(AlipayChannel.errorKindForStatus(403)).isEqualTo(PayErrorKind.CHANNEL_REJECTED);
+        assertThat(AlipayChannel.errorKindForStatus(408)).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+        assertThat(AlipayChannel.errorKindForStatus(502)).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+    }
+
+    private static com.offercoach.pay.service.domain.PaymentOrder order() {
+        java.time.Instant now = java.time.Instant.now();
+        return new com.offercoach.pay.service.domain.PaymentOrder(
+                1L,
+                "OC-TEST",
+                1L,
+                "PRO",
+                "专业版",
+                3900,
+                "CNY",
+                com.offercoach.pay.service.domain.ChannelCode.ALIPAY,
+                com.offercoach.pay.service.domain.OrderStatus.CREATED,
+                null,
+                null,
+                "qr",
+                "key-1",
+                "PENDING",
+                0,
+                now.plusSeconds(1800),
+                null,
+                null,
+                0,
+                now,
+                now);
     }
 
     @Test

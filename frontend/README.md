@@ -25,7 +25,7 @@ Refresh Token 由后端 `HttpOnly` Cookie 管理，因此前后端需同站或�
 ```bash
 pnpm typecheck     # vue-tsc --noEmit（strict + exactOptionalPropertyTypes）
 pnpm lint          # ESLint 10 flat config，0 error / 0 warning
-pnpm test:unit     # Vitest：API client、简历导出、格式化
+pnpm test:unit     # Vitest：API client/timeouts、usePolling、useTheme、useInterviewRoom、导出与格式化等
 pnpm build         # vue-tsc + vite build
 pnpm check         # typecheck + lint + test + build
 ```
@@ -48,8 +48,9 @@ pnpm check         # typecheck + lint + test + build
 ## 实现要点
 
 - **认证**：Access Token 只存内存；`401` 时并发去重地 `POST /auth/refresh` 并重放原请求，失败清空会话回登录。刷新 Cookie 静默恢复在首个路由守卫中执行。
-- **SSE**：`src/api/stream.ts` 使用 `fetch` + `ReadableStream`（携带 `Authorization`），解析 `meta/token/section/result/error/ping`；token 按 `seq` 排序去重；30 秒无事件视为断线，最多重连 2 次，重连前用同一幂等键重新申请 `streamToken`。收到 `result` 后再请求一次权威反馈详情。
-- **幂等**：创建会话与提交回答使用 `crypto.randomUUID()` 作为 `Idempotency-Key`；网络失败重试复用同一 key。
+- **反馈**：`src/api/stream.ts` 已移除（历史 SSE 封装）；当前逐题反馈与报告均通过轮询展示。
+- **超时**：`src/api/client.ts` 默认 JSON 30s / 表单 120s；同步触发后端 AI/抓取的接口（JD 预览/匹配、语音转写、TTS 朗读等）通过 `src/api/timeouts.ts` 显式传入更长的 `timeoutMs`。
+- **幂等**：创建面试与下单使用 `crypto.randomUUID()` 作为 `Idempotency-Key`；失败重试复用同一 key（下单在换套餐/渠道或关闭时才清空）。
 - **轮询**：简历 `PARSING` 每 2 秒、面试 `PREPARING` 每 2 秒、报告 `GENERATING` 每 2–3 秒轮询，状态结束后停止。
 - **简历导出**：`src/utils/resumeExport.ts` 提供 Markdown、JSON 与 PDF（新窗口打印，可另存 PDF）。打印 HTML 逐字段转义；版式沿用当前 `classic/modern/compact/minimal` 预览风格。编辑弹窗可导出未保存的表单内容。
 - **版式偏好**：版式属于本机展示偏好，保存在 `localStorage`（`oc_resume_layout_v1:{resumeId}`），不写入服务端简历实体。
@@ -59,7 +60,7 @@ pnpm check         # typecheck + lint + test + build
 
 ```text
 src/
-├── api/             # client、auth、users、quota、plans、resumes、jds、interviews、reports、stream
+├── api/             # client、auth、users、quota、plans、orders、resumes、jds、interviews、reports、admin、timeouts
 ├── components/
 │   ├── ui/          # Button/Input/Card/Badge/Dialog/Toast 等
 │   ├── common/      # AppShell、Sidebar、PageHeader、AsyncState、ExportMenu、MetricStrip

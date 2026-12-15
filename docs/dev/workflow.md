@@ -42,11 +42,11 @@
 
 | 载体 | 内容 | 权威性 |
 |---|---|---|
-| OpenAPI | Java（springdoc）与 Python（FastAPI）合并为 `openapi.bundle.json` | 机器可读契约；CI 用 `oasdiff` 检查破坏性变更 |
-| 前端类型 | `openapi-typescript` 生成 `src/api/generated/` | 唯一 DTO 类型来源；禁止手写同名类型 |
+| OpenAPI | springdoc 生成 `/v3/api-docs`（本地 / 非生产；生产目标态关闭）；合并 bundle / `oasdiff` / 代码生成**未实现（规划）** |
+| 前端类型 | 当前 `src/types` 手写 DTO 类型（`openapi-typescript` 生成 `src/api/generated/` 为规划，未实现） |
 | 数据模型 | [../design/data-model.md](../design/data-model.md) 的 DDL 与字段说明 | 表结构权威；实体与 DTO 对照它 |
-| AI 内部接口 | Python `/internal/v1/**` 的 OpenAPI + 请求/响应样例 | 服务间契约；双端契约测试 |
-| SSE 协议 | [../design/api.md](../design/api.md) §7 的事件表 | 前后端共同遵守；事件名/字段变更需双端同步 |
+| 内部接口 | 现行 Java 内部接口：`oc-app` 仅 `/internal/v1/payments/notify`，工具 / 支付服务 `/internal/v1/**`（`X-OC-Internal-Token`）；无 Python 服务 |
+| SSE 协议 | [../design/api.md](../design/api.md) §7 的事件表（兼容，默认关闭；主流程轮询反馈） |
 
 - 所有契约变更必须同时更新 OpenAPI 与文档；只改代码不改契约视为未完成。
 - 内部接口不暴露公网；网关拒绝 `/internal/**` 入站。

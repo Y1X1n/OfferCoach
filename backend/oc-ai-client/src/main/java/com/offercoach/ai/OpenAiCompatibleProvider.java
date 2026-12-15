@@ -168,6 +168,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
         if (!usable(settings)) {
             throw new AiUnavailableException("AI 未启用或未配置");
         }
+        requireSafeGateway(settings);
         int maxTokens = Math.min(Math.max(settings.maxTokens(), PROBE_MIN_TOKENS), PROBE_MAX_TOKENS_CAP);
         try (AiCallGuard.Permit permit = guard.acquireNeutral()) {
             AiResult result = probeOnce(settings, systemPrompt, userPrompt, timeout, maxTokens, permit);

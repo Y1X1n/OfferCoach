@@ -1,7 +1,8 @@
 # 关键难点技术方案
 
-> 状态：生效 ｜ 版本：v1.1 ｜ 更新：2026-11-07
+> 状态：留档（历史难点方案，部分已变更）｜ 版本：v1.2 ｜ 更新：2026-12-15
 > 本文只讲“怎么做 + 怎么验证 + 怎么讲”，背景见 [PRD](./product-requirements.md) 与 [AI 规范](./ai-and-prompts.md)
+> **现状提示**：SSE 评分已改为异步反馈 + 前端轮询（`GET .../feedback`），SSE 兼容端点默认关闭；Python / Milvus / RAG 混合检索、MinIO 等方案未采用；现行架构、指标与链路见 [architecture.md](./architecture.md)、[api.md](./api.md)、[observability.md](../ops/observability.md)。本文保留作为历史难点讲解材料。
 
 ## 难点一：SSE 流式输出，首字响应 < 1s
 

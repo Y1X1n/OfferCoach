@@ -12,6 +12,10 @@
   <artifactId>oc-app</artifactId>
   <name>oc-app</name>
 
+  <properties>
+    <jacoco.line.minimum>0.15</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>
