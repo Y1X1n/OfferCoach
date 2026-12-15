@@ -15,11 +15,10 @@ Spring Boot 4.2.0 / Java 21 / Jackson 3 / MyBatis-Plus 3.5.18 的 Maven 多模�
 | `oc-pay` | 支付域（`oc-pay-core` + `oc-pay-service`，微信支付 v3 / 支付宝扫码） |
 | `oc-interview` | 简历 / JD / 题库检索 / 会话状态机 / 回答 / 反馈 / 报告 |
 | `oc-admin` | 题库、用户、指标、AI 调用日志、Prompt、平台策略、审计 |
-| `oc-report-worker` | 预留占位（当前报告生成在业务进程内异步执行 + 看门狗收敛） |
 | `oc-gateway` | Spring Cloud Gateway 统一入口，拦截 `/internal/**` |
 | `oc-app` | 聚合启动、唯一公网业务入口、Flyway 迁移 |
 
-模块依赖：`oc-app → identity / interview / admin / report-worker / ai-client / oc-ai-core / oc-pay-core / common`；`oc-ai-*` 工具服务与 `oc-pay-service` 不得依赖业务模块（maven-enforcer 强制）；AI 域单向依赖由 ArchUnit 守护。
+模块依赖：`oc-app → identity / interview / admin / ai-client / oc-ai-core / oc-pay-core / common`；`oc-ai-*` 工具服务与 `oc-pay-service` 不得依赖业务模块（maven-enforcer 强制）；AI 域单向依赖由 ArchUnit 守护。
 
 ## 端口
 

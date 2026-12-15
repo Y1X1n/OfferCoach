@@ -53,7 +53,6 @@
                     <exclude>com.offercoach:oc-pay</exclude>
                     <exclude>com.offercoach:oc-pay-core</exclude>
                     <exclude>com.offercoach:oc-pay-service</exclude>
-                    <exclude>com.offercoach:oc-report-worker</exclude>
                   </excludes>
                   <message>AI 工具服务之间必须零依赖且不得依赖业务模块：共享能力放在 oc-ai-core（ADR-011 / PRD §4.3）</message>
                 </bannedDependencies>

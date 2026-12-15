@@ -314,8 +314,7 @@ public final class JobFamilyClassifier {
                         .computeIfAbsent(
                                 keyword,
                                 value -> Pattern.compile(
-                                        "(?<![a-z])" + Pattern.quote(value) + "(?![a-z])",
-                                        Pattern.CASE_INSENSITIVE))
+                                        "(?<![a-z])" + Pattern.quote(value) + "(?![a-z])", Pattern.CASE_INSENSITIVE))
                         .matcher(text)
                         .find();
             }

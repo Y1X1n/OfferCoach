@@ -182,15 +182,24 @@ class WechatPayChannelTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static HttpResponse<String> response(Map<String, List<String>> headers) {
+    private static HttpResponse<String> response(Map<String, ?> headers) {
         return response(headers, "{}");
     }
 
     @SuppressWarnings("unchecked")
-    private static HttpResponse<String> response(Map<String, List<String>> headers, String body) {
+    private static HttpResponse<String> response(Map<String, ?> headers, String body) {
+        Map<String, List<String>> headerMap = new HashMap<>();
+        headers.forEach((name, value) -> {
+            if (value instanceof List<?> list) {
+                headerMap.put(name, list.stream().map(String::valueOf).toList());
+            } else {
+                headerMap.put(name, List.of(String.valueOf(value)));
+            }
+        });
         HttpResponse<String> response = mock(HttpResponse.class);
-        when(response.headers()).thenReturn(HttpHeaders.of(headers, (name, value) -> true));
+        when(response.headers()).thenReturn(HttpHeaders.of(headerMap, (k, v) -> true));
         when(response.body()).thenReturn(body);
+        when(response.statusCode()).thenReturn(200);
         return response;
     }
 
@@ -247,16 +256,5 @@ class WechatPayChannelTest {
 
         assertThatCode(() -> channel.verifyResponseSignature(response(headers, body)))
                 .doesNotThrowAnyException();
-    }
-
-    private static HttpResponse<String> response(Map<String, String> headers, String body) {
-        Map<String, List<String>> headerMap = new HashMap<>();
-        headers.forEach((name, value) -> headerMap.put(name, List.of(value)));
-        HttpHeaders httpHeaders = HttpHeaders.of(headerMap, (name, value) -> true);
-        HttpResponse<String> response = mock(HttpResponse.class);
-        when(response.headers()).thenReturn(httpHeaders);
-        when(response.body()).thenReturn(body);
-        when(response.statusCode()).thenReturn(200);
-        return response;
     }
 }
