@@ -1,8 +1,10 @@
-# OfferCoach
+# ![OfferCoach · AI 模拟面试与简历诊断](docs/assets/offercoach.webp)
 
-AI 模拟面试与简历诊断平台：上传简历与目标岗位 JD，自动出题、逐题点评，最终产出一份可复盘的面试报告。
+上传简历，选定目标岗位。OfferCoach 会结合岗位要求出题，支持文字或语音作答，并在每题后给出点评。面试结束后，你可以从报告中回看回答原文，找到下一轮练习的重点。
 
-> 仓库为公开仓库；GitHub Pages 展示页已下线，本地按下方「快速开始」即可跑通全栈。
+[快速开始](#快速开始) · [动态架构图](#架构) · [项目文档](docs/README.md)
+
+> GitHub Pages 展示页已下线，可按「快速开始」在本地运行。
 
 ---
 
@@ -48,28 +50,19 @@ AI 模拟面试与简历诊断平台：上传简历与目标岗位 JD，自动�
 
 ## 架构
 
-模块化单体（`oc-app` 为唯一公网入口）+ 一组仅内网可达的 AI 工具与支付微服务。
+Vue 3 前端通过 Nginx 访问 `oc-app`（Spring Boot，端口 8081）。账号、面试和管理模块在同一进程内运行，AI 工具和支付服务独立部署。
 
-```text
-Browser（Vue 3 SPA）
-   │ HTTPS / JSON / 轮询
-   ▼
-Nginx ──▶ Spring Boot oc-app（模块化单体，端口 8081）
-             ├─ oc-identity   认证、JWT、额度、邀请、注册风控、平台策略
-             ├─ oc-interview  简历、JD、题库、会话状态机、答题、反馈、报告、看门狗
-             ├─ oc-admin      管理端 API、指标、Prompt、审计
-             ├─ oc-ai-client  OpenAI 兼容客户端、AES-GCM 密钥、运行时配置
-             ├─ oc-common     错误码、Trace、Redis Key、摘要工具
-             ├─ oc-ai         AI 工具域：oc-ai-core 共享库
-                              + oc-ai-asr(8094) / oc-ai-tts(8095) / oc-ai-ocr(8096)
-                              / oc-ai-search(8097) / oc-ai-fetch(8098)（仅回环监听，无公网路由）
-             └─ oc-pay        支付域：oc-pay-core 共享库 + oc-pay-service(8099)
-                              （微信支付 v3 / 支付宝扫码；仅回环监听，渠道回调 /pay/notify/* 经 Nginx 反代）
-                          │
-              PostgreSQL 16 · Redis 7 · Flyway
-```
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/architecture-still.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img src="docs/assets/architecture-light.svg" width="100%" alt="OfferCoach 系统架构。Nginx 将前端请求转发给 oc-app，后者将回答和任务写入 PostgreSQL，用 Redis 保存验证码和令牌，并按需调用对话模型、AI 工具与支付服务。">
+</picture>
 
-`oc-app` 是所有业务判断的唯一归属（鉴权、会话校验、额度、去重、降级）；AI 工具服务只做「文件 ↔ 文本 / 音频」转换，`oc-pay-service` 只做「订单 ↔ 渠道」，通过共享密钥 `X-OC-Internal-Token` 鉴权。支付成功后由 `oc-pay` 回调 `oc-app` 发放套餐与额度（金额与套餐以服务端为准，见 [design/payment.md](docs/design/payment.md)）。
+[查看静态大图](docs/assets/architecture-still.svg) · 使用 [Archify](https://github.com/tt-a1i/archify) 绘制
+
+**一次回答如何变成点评？** `oc-app` 保存回答并写入评分任务，后台线程从 PostgreSQL 领取任务。前端轮询评分状态，收到 `READY` 后再获取完整点评。未配置模型时，后端使用规则评分。
+
+AI 工具服务（8094–8098）负责语音转写、朗读、OCR、搜索和网页抓取。支付服务 `oc-pay-service`（8099）在支付成功后通知 `oc-app` 核对订单并发放额度。两类服务的内部接口均使用 `X-OC-Internal-Token` 鉴权，详见[支付设计](docs/design/payment.md)。
 
 **模块职责与规模**（`src/main/java`，2026-11-28）
 
