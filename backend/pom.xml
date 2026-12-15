@@ -42,7 +42,7 @@
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
     <checkstyle.version>14.5.0</checkstyle.version>
     <pdfbox.version>3.0.8</pdfbox.version>
-    <poi.version>6.0.0</poi.version>
+    <poi.version>6.0.1</poi.version>
     <!-- JaCoCo 行覆盖率下限（非回归门槛）；有覆盖率数据的主要模块在各自 pom 中覆盖该值 -->
     <jacoco.line.minimum>0.00</jacoco.line.minimum>
   </properties>
