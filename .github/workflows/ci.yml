@@ -85,7 +85,7 @@ jobs:
         run: bash ../.github/scripts/boot-smoke.sh
       - name: Upload surefire reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-surefire-reports
           path: backend/**/target/surefire-reports/**
