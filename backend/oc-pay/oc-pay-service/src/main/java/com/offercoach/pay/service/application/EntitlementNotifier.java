@@ -122,10 +122,11 @@ public class EntitlementNotifier {
     }
 
     /**
-     * 4xx 除超时/限流外属于参数或状态不合法，重试不会成功，直接死信。
+     * 仅 400/422 视为参数/业务永久拒绝直接死信；401/403/404/409 等可能来自令牌轮换、
+     * 发布窗口或状态短暂不一致，走有限重试，耗尽后再进入异常队列。
      */
     private static boolean permanentFailure(int status) {
-        return status / 100 == 4 && status != 408 && status != 429;
+        return status == 400 || status == 422;
     }
 
     private void retry(PaymentOrder order, String reason) {

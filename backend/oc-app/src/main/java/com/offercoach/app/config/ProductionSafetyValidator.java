@@ -31,6 +31,7 @@ public class ProductionSafetyValidator implements ApplicationRunner {
     private static final Set<String> EXEMPT_PROFILES = Set.of("local", "test");
 
     private static final List<String> LOCAL_HOST_MARKERS = List.of("localhost", "127.0.0.1");
+    private static final List<String> WEAK_DB_PASSWORDS = List.of("change_me_local", "oc_dev_password");
 
     private final Environment environment;
     private final AuthProperties authProperties;
@@ -63,6 +64,16 @@ public class ProductionSafetyValidator implements ApplicationRunner {
         }
         if (!authProperties.getCookie().isSecure()) {
             violations.add("oc.auth.cookie.secure 必须为 true（Refresh Cookie 仅经 HTTPS 下发）");
+        }
+        String metricsToken = environment.getProperty("oc.metrics-token");
+        if (metricsToken == null || metricsToken.isBlank()) {
+            violations.add("oc.metrics-token（METRICS_TOKEN）必须配置（生产 Prometheus 抓取必须鉴权）");
+        }
+        String dbPassword = environment.getProperty("spring.datasource.password");
+        if (dbPassword == null
+                || dbPassword.isBlank()
+                || WEAK_DB_PASSWORDS.contains(dbPassword.trim().toLowerCase(Locale.ROOT))) {
+            violations.add("spring.datasource.password（DB_PASSWORD）必须配置为非默认强口令");
         }
         List<String> localOrigins = localOrigins(corsProperties.getAllowedOrigins());
         if (!localOrigins.isEmpty()) {

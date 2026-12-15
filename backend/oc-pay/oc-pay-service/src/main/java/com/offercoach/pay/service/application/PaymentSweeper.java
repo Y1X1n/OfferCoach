@@ -1,23 +1,28 @@
 package com.offercoach.pay.service.application;
 
 import com.offercoach.pay.service.application.port.PaymentOrderRepository;
+import com.offercoach.pay.service.application.port.PaymentRefundRepository;
 import com.offercoach.pay.service.channel.ChannelRegistry;
 import com.offercoach.pay.service.channel.PaymentChannel;
 import com.offercoach.pay.service.config.PayOpsProperties;
 import com.offercoach.pay.service.domain.OrderStatus;
 import com.offercoach.pay.service.domain.PaymentExceptionKind;
 import com.offercoach.pay.service.domain.PaymentOrder;
+import com.offercoach.pay.service.domain.PaymentRefund;
+import com.offercoach.pay.service.error.PayErrorKind;
+import com.offercoach.pay.service.error.PayException;
 import java.time.Duration;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 支付兜底扫描：关闭过期订单、对账遗漏回调、重试额度发放通知。
+ * 支付兜底扫描：关闭过期订单、对账遗漏回调、重试额度发放通知、收敛超时未完成的退款。
  *
- * <p>回调是主路径；本任务是安全网，保证「渠道已支付但本地未置位」「已支付但额度未发放」最终一致。</p>
+ * <p>回调是主路径；本任务是安全网，保证「渠道已支付但本地未置位」「已支付但额度未发放」「退款预占后渠道中断」最终一致。</p>
  *
  * <p>关单是保守的：只有渠道明确返回未支付、且关单被渠道确认后才把本地订单置为 CLOSED。
  * 渠道不可用或关单未确认时保留待支付状态继续重试，超过宽限期仍无法确认则置 FAILED 并进入人工队列，
@@ -29,20 +34,26 @@ public class PaymentSweeper {
     private static final Logger log = LoggerFactory.getLogger(PaymentSweeper.class);
     private static final int BATCH = 100;
     private static final Duration RECONCILE_COOLDOWN = Duration.ofSeconds(30);
+    /** 退款单超过该时长仍为 CREATED 视为渠道中断/异常，按原 refundNo 幂等重发。 */
+    private static final Duration REFUND_RETRY_AFTER = Duration.ofMinutes(2);
 
     private final PaymentOrderRepository orderRepository;
+    private final PaymentRefundRepository refundRepository;
     private final ChannelRegistry registry;
     private final EntitlementNotifier notifier;
     private final PaymentExceptionRecorder exceptions;
     private final PayOpsProperties ops;
 
+    @Autowired
     public PaymentSweeper(
             PaymentOrderRepository orderRepository,
+            PaymentRefundRepository refundRepository,
             ChannelRegistry registry,
             EntitlementNotifier notifier,
             PaymentExceptionRecorder exceptions,
             PayOpsProperties ops) {
         this.orderRepository = orderRepository;
+        this.refundRepository = refundRepository;
         this.registry = registry;
         this.notifier = notifier;
         this.exceptions = exceptions;
@@ -54,10 +65,12 @@ public class PaymentSweeper {
         closeExpiredOrders();
         reconcileMissedPayments();
         retryPendingNotify();
+        retryStaleRefunds();
     }
 
     /**
      * 过期订单：先查渠道，确已支付则补记；确认未支付且关单成功才关闭，其余一律保留等待重试。
+     * 未能收敛的订单 touch updated_at 排到队尾，避免长期占据 LIMIT 队首阻塞其它订单。
      */
     private void closeExpiredOrders() {
         for (PaymentOrder order : orderRepository.findExpired(BATCH)) {
@@ -68,34 +81,44 @@ public class PaymentSweeper {
                 }
                 if (decision == CloseDecision.UNKNOWN) {
                     handleUncertainClose(order);
+                    touchQuietly(order.orderNo());
                     continue;
                 }
                 PaymentChannel channel = registry.find(order.channel());
                 if (channel == null) {
                     handleUncertainClose(order);
+                    touchQuietly(order.orderNo());
                     continue;
                 }
                 if (channel.close(order)) {
-                    orderRepository.markClosed(order.orderNo());
+                    if (!orderRepository.markClosed(order.orderNo())) {
+                        touchQuietly(order.orderNo());
+                    }
                 } else {
                     handleUncertainClose(order);
+                    touchQuietly(order.orderNo());
                 }
             } catch (RuntimeException exception) {
                 log.warn("过期订单处理失败：orderNo={} reason={}", order.orderNo(), exception.getMessage());
+                touchQuietly(order.orderNo());
             }
         }
     }
 
     /**
-     * 回调遗漏对账：仍待支付但已过冷却期的订单主动查询渠道。
+     * 回调遗漏对账：仍待支付但已过冷却期的订单主动查询渠道；每轮尝试后刷新 updated_at 实现轮转。
      */
     private void reconcileMissedPayments() {
         Instant createdBefore = Instant.now().minus(RECONCILE_COOLDOWN);
         for (PaymentOrder order : orderRepository.findReconcileCandidates(createdBefore, BATCH)) {
             try {
-                reconcile(order);
+                CloseDecision decision = reconcile(order);
+                if (decision != CloseDecision.PAID) {
+                    touchQuietly(order.orderNo());
+                }
             } catch (RuntimeException exception) {
                 log.warn("订单对账失败：orderNo={} reason={}", order.orderNo(), exception.getMessage());
+                touchQuietly(order.orderNo());
             }
         }
     }
@@ -110,6 +133,82 @@ public class PaymentSweeper {
             } catch (RuntimeException exception) {
                 log.warn("额度发放重试失败：orderNo={} reason={}", order.orderNo(), exception.getMessage());
             }
+        }
+    }
+
+    /**
+     * 超时 CREATED 退款收敛：渠道中断/异常后按原 refundNo 幂等重发（渠道侧幂等键即 out_refund_no），
+     * 成功则置 SUCCESS 并结算订单，明确失败/确定性拒绝则置 FAILED 并归还预占；
+     * 只有可重试的上游/网络异常才刷新 updated_at 等待下轮。
+     */
+    private void retryStaleRefunds() {
+        Instant updatedBefore = Instant.now().minus(REFUND_RETRY_AFTER);
+        for (PaymentRefund refund : refundRepository.findStaleCreated(updatedBefore, BATCH)) {
+            try {
+                PaymentOrder order =
+                        orderRepository.findByOrderNo(refund.orderNo()).orElse(null);
+                if (order == null || (order.status() != OrderStatus.PAID && order.status() != OrderStatus.REFUNDED)) {
+                    log.warn("退款对应订单不存在或状态异常，跳过：refundNo={} orderNo={}", refund.refundNo(), refund.orderNo());
+                    refundRepository.touch(refund.refundNo());
+                    continue;
+                }
+                PaymentChannel channel = registry.find(order.channel());
+                if (channel == null || !channel.available()) {
+                    refundRepository.touch(refund.refundNo());
+                    continue;
+                }
+                PaymentChannel.RefundOutcome outcome = channel.refund(order, refund);
+                if (outcome.success()) {
+                    if (refundRepository.completeSuccess(
+                            refund.refundNo(), outcome.channelRefundId(), order.orderNo())) {
+                        log.info("超时退款重发成功：refundNo={} orderNo={}", refund.refundNo(), order.orderNo());
+                    }
+                } else if (refundRepository.failAndRelease(
+                        refund.refundNo(), outcome.channelRefundId(), order.orderNo(), refund.amountCents())) {
+                    log.warn("超时退款重发被渠道拒绝，已置失败并归还预占：refundNo={} message={}", refund.refundNo(), outcome.message());
+                }
+            } catch (PayException exception) {
+                if (exception.kind() == PayErrorKind.CHANNEL_REJECTED) {
+                    failStaleRefund(refund, exception.getMessage());
+                } else {
+                    log.warn("超时退款重发失败，等待下轮：refundNo={} reason={}", refund.refundNo(), exception.getMessage());
+                    touchRefundQuietly(refund.refundNo());
+                }
+            } catch (RuntimeException exception) {
+                log.warn("超时退款重发失败，等待下轮：refundNo={} reason={}", refund.refundNo(), exception.getMessage());
+                touchRefundQuietly(refund.refundNo());
+            }
+        }
+    }
+
+    /**
+     * 渠道确定性拒绝（参数/业务码错误）：退款不可能成功，落 FAILED 并在同一事务内归还预占；
+     * 若另一路已先完成收敛（failAndRelease 返回 false）则静默跳过，避免重复归还。
+     */
+    private void failStaleRefund(PaymentRefund refund, String reason) {
+        try {
+            if (refundRepository.failAndRelease(refund.refundNo(), null, refund.orderNo(), refund.amountCents())) {
+                log.warn("超时退款被渠道明确拒绝，已置失败并归还预占：refundNo={} reason={}", refund.refundNo(), reason);
+            }
+        } catch (RuntimeException exception) {
+            log.warn("超时退款置失败异常，等待下轮：refundNo={} reason={}", refund.refundNo(), exception.getMessage());
+            touchRefundQuietly(refund.refundNo());
+        }
+    }
+
+    private void touchQuietly(String orderNo) {
+        try {
+            orderRepository.touch(orderNo);
+        } catch (RuntimeException exception) {
+            log.warn("订单队列轮转刷新失败：orderNo={} reason={}", orderNo, exception.getMessage());
+        }
+    }
+
+    private void touchRefundQuietly(String refundNo) {
+        try {
+            refundRepository.touch(refundNo);
+        } catch (RuntimeException exception) {
+            log.warn("退款队列轮转刷新失败：refundNo={} reason={}", refundNo, exception.getMessage());
         }
     }
 

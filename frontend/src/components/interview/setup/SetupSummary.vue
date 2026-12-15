@@ -10,7 +10,8 @@ defineProps<{
   resume: ResumeSummary | null
   jd: Jd | null
   config: InterviewConfig
-  credits: number
+  /** null 表示额度尚未加载成功（未知，不等于 0）。 */
+  credits: number | null
   quotaBlocked: boolean
   dailyBlocked: boolean
   canStart: boolean
@@ -110,7 +111,9 @@ function timeLimitText(seconds: number): string {
       </span>
       <span class="text-xs font-medium text-text">
         1 次
-        <span class="font-normal text-text-muted">· 剩余 {{ credits }}</span>
+        <span class="font-normal text-text-muted">
+          · {{ credits === null ? '剩余 --' : `剩余 ${credits}` }}
+        </span>
       </span>
     </div>
 

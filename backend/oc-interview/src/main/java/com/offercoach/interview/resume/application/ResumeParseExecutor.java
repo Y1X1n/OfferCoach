@@ -61,7 +61,10 @@ public class ResumeParseExecutor {
         }
         Resume resume = found.get();
         try {
-            finalizer.markParsing(resumeId);
+            if (!finalizer.markParsing(resumeId)) {
+                log.info("简历已不在待解析状态，跳过迟到或重复的解析任务：resumeId={}", resumeId);
+                return;
+            }
         } catch (RuntimeException exception) {
             log.warn(
                     "简历解析置 PARSING 失败：resumeId={} reason={}",

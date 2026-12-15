@@ -2,6 +2,7 @@ package com.offercoach.identity.security;
 
 import java.util.Collection;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,48 +42,62 @@ public class SecurityConfig {
             JwtDecoder jwtDecoder,
             RestAuthenticationEntryPoint authenticationEntryPoint,
             RestAccessDeniedHandler accessDeniedHandler,
-            InternalTokenFilter internalTokenFilter)
+            InternalTokenFilter internalTokenFilter,
+            @Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
+            @Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled)
             throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(
-                                HttpMethod.POST,
-                                "/api/v1/auth/register",
-                                "/api/v1/auth/login",
-                                "/api/v1/auth/refresh",
-                                "/api/v1/auth/captcha")
-                        .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/registration-policy")
-                        .permitAll()
-                        .requestMatchers("/api/v1/auth/**")
-                        .authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/plans")
-                        .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/platform/status")
-                        .permitAll()
-                        .requestMatchers("/api/v1/admin/**")
-                        .hasAnyRole("ADMIN", "SUPPORT")
-                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")
-                        .permitAll()
-                        .requestMatchers("/actuator/prometheus")
-                        .permitAll()
-                        // metrics/loggers 只在 local profile 暴露（见 application-local.yml），
-                        // 这里再要求 ADMIN：即使误把暴露面带到非本地环境，也不会对匿名开放运行期探针
-                        // 与日志级别动态修改（loggers 可被 POST 改写，等于远程改运行行为）。
-                        .requestMatchers("/actuator/metrics/**", "/actuator/loggers/**")
-                        .hasRole("ADMIN")
-                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
-                        .permitAll()
-                        // 支付额度发放回调是唯一对外开放的内部接口，令牌由 InternalTokenFilter 校验；
-                        // 其余内部接口不对外暴露，应用侧一律拒绝，避免任意 USER Token 越权命中。
-                        .requestMatchers(HttpMethod.POST, "/internal/v1/payments/notify")
-                        .permitAll()
-                        .requestMatchers("/internal/**")
-                        .denyAll()
-                        .anyRequest()
-                        .authenticated())
+                .authorizeHttpRequests(authorize -> {
+                    authorize
+                            .requestMatchers(
+                                    HttpMethod.POST,
+                                    "/api/v1/auth/register",
+                                    "/api/v1/auth/login",
+                                    "/api/v1/auth/refresh",
+                                    "/api/v1/auth/captcha")
+                            .permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/auth/registration-policy")
+                            .permitAll()
+                            .requestMatchers("/api/v1/auth/**")
+                            .authenticated()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/plans")
+                            .permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/platform/status")
+                            .permitAll()
+                            .requestMatchers("/api/v1/admin/**")
+                            .hasAnyRole("ADMIN", "SUPPORT")
+                            .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")
+                            .permitAll()
+                            .requestMatchers("/actuator/prometheus")
+                            .permitAll()
+                            // metrics/loggers 只在 local profile 暴露（见 application-local.yml），
+                            // 这里再要求 ADMIN：即使误把暴露面带到非本地环境，也不会对匿名开放运行期探针
+                            // 与日志级别动态修改（loggers 可被 POST 改写，等于远程改运行行为）。
+                            .requestMatchers("/actuator/metrics/**", "/actuator/loggers/**")
+                            .hasRole("ADMIN");
+                    // 接口文档仅在开启 springdoc 时匿名可读；prod 通过 application-prod.yml 关闭 springdoc，
+                    // 关闭后即使端点被误开启也只允许 ADMIN 访问，避免接口清单对匿名暴露。
+                    if (apiDocsEnabled || swaggerUiEnabled) {
+                        authorize
+                                .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                                .permitAll();
+                    } else {
+                        authorize
+                                .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                                .hasRole("ADMIN");
+                    }
+                    // 支付额度发放回调是唯一对外开放的内部接口，令牌由 InternalTokenFilter 校验；
+                    // 其余内部接口不对外暴露，应用侧一律拒绝，避免任意 USER Token 越权命中。
+                    authorize
+                            .requestMatchers(HttpMethod.POST, "/internal/v1/payments/notify")
+                            .permitAll()
+                            .requestMatchers("/internal/**")
+                            .denyAll()
+                            .anyRequest()
+                            .authenticated();
+                })
                 .exceptionHandling(handling -> handling.authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(

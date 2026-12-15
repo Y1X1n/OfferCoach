@@ -13,3 +13,8 @@
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-02-28
 reason = "minimatch 9/10 只被 eslint@10 / @typescript-eslint/typescript-estree / @vue/language-core（vue-tsc）这些**构建期**工具依赖，不会进浏览器产物、也不会出现在运行时；升到 11.x 需要 ESLint 工具链跟着动，属于独立升级。若哪天 minimatch 进入运行时依赖，必须删掉本条重新评估。"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-28
+reason = "minimatch 9/10（@vue/language-core/vue-tsc、@typescript-eslint/typescript-estree）只用于 lint / typecheck 等**构建期**工具，不进浏览器产物、也不出现在运行时；该漏洞在 9.x/10.x 没有修复版本（修复仅 11.0.8+），升级需要连同 ESLint / vue-tsc 工具链做独立大版本升级。ESLint 侧解析到的 minimatch 11 已通过 pnpm overrides 升到 11.0.10。若哪天 minimatch 进入运行时依赖，必须删掉本条重新评估。"

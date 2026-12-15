@@ -10,6 +10,7 @@ public enum PayErrorKind {
     STATE_CONFLICT(409, "STATE_CONFLICT", "当前状态不允许该操作"),
     NOT_CONFIGURED(503, "CHANNEL_NOT_CONFIGURED", "支付渠道未配置"),
     UPSTREAM_FAILED(502, "CHANNEL_UPSTREAM_FAILED", "支付渠道调用失败"),
+    CHANNEL_REJECTED(422, "CHANNEL_REJECTED", "支付渠道拒绝该请求"),
     INTERNAL_ERROR(500, "INTERNAL_ERROR", "服务暂时不可用");
 
     private final int httpStatus;

@@ -13,6 +13,10 @@
   <name>oc-ai-search</name>
   <description>联网检索服务：关键词 → 结构化结果（DeepSeek /v1/tools/search）</description>
 
+  <properties>
+    <jacoco.line.minimum>0.70</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

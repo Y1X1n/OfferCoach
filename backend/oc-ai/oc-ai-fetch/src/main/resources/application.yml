@@ -14,7 +14,7 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/offercoach}
     username: ${DB_USER:oc}
-    password: ${DB_PASSWORD:oc_dev_password}
+    password: ${DB_PASSWORD:change_me_local}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:4}
       minimum-idle: 1

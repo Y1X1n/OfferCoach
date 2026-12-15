@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -31,6 +32,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -140,17 +143,23 @@ public class ResumeService {
                     content.length,
                     sha256,
                     isDefault));
-            quotaService.reserveDailyResumeParse(userId);
-            QuotaResult quota = quotaService.charge(
-                    userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
-            eventPublisher.publishEvent(new ResumeParseRequested(resumeId));
-            return new ResumeCreated(
-                    resumeId,
-                    safeTitle,
-                    ResumeStatus.PENDING,
-                    ESTIMATED_READY_MS,
-                    quota.charged() ? 1 : 0,
-                    quota.balanceAfter());
+            Runnable releaseOnFailure = releaseDailyParseOnFailure(userId);
+            try {
+                quotaService.reserveDailyResumeParse(userId);
+                QuotaResult quota = quotaService.charge(
+                        userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
+                eventPublisher.publishEvent(new ResumeParseRequested(resumeId));
+                return new ResumeCreated(
+                        resumeId,
+                        safeTitle,
+                        ResumeStatus.PENDING,
+                        ESTIMATED_READY_MS,
+                        quota.charged() ? 1 : 0,
+                        quota.balanceAfter());
+            } catch (RuntimeException exception) {
+                releaseOnFailure.run();
+                throw exception;
+            }
         } catch (DuplicateKeyException exception) {
             fileStorage.delete(fileKey);
             throw new BizException(ErrorCode.STATE_CONFLICT);
@@ -194,11 +203,17 @@ public class ResumeService {
         } catch (DuplicateKeyException exception) {
             throw new BizException(ErrorCode.STATE_CONFLICT);
         }
-        quotaService.reserveDailyResumeParse(userId);
-        QuotaResult quota = quotaService.charge(
-                userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
-        return new ResumeCreated(
-                resumeId, safeTitle, ResumeStatus.READY, 0L, quota.charged() ? 1 : 0, quota.balanceAfter());
+        Runnable releaseOnFailure = releaseDailyParseOnFailure(userId);
+        try {
+            quotaService.reserveDailyResumeParse(userId);
+            QuotaResult quota = quotaService.charge(
+                    userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
+            return new ResumeCreated(
+                    resumeId, safeTitle, ResumeStatus.READY, 0L, quota.charged() ? 1 : 0, quota.balanceAfter());
+        } catch (RuntimeException exception) {
+            releaseOnFailure.run();
+            throw exception;
+        }
     }
 
     /**
@@ -226,17 +241,54 @@ public class ResumeService {
         } catch (DuplicateKeyException exception) {
             throw new BizException(ErrorCode.STATE_CONFLICT);
         }
-        quotaService.reserveDailyResumeParse(userId);
-        QuotaResult quota = quotaService.charge(
-                userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
-        eventPublisher.publishEvent(new ResumeParseRequested(resumeId));
-        return new ResumeCreated(
-                resumeId,
-                safeTitle,
-                ResumeStatus.PENDING,
-                ESTIMATED_READY_MS,
-                quota.charged() ? 1 : 0,
-                quota.balanceAfter());
+        Runnable releaseOnFailure = releaseDailyParseOnFailure(userId);
+        try {
+            quotaService.reserveDailyResumeParse(userId);
+            QuotaResult quota = quotaService.charge(
+                    userId, QuotaType.RESUME, 1, "PARSE_CHARGE", "RESUME", resumeId, "resume-parse:" + resumeId);
+            eventPublisher.publishEvent(new ResumeParseRequested(resumeId));
+            return new ResumeCreated(
+                    resumeId,
+                    safeTitle,
+                    ResumeStatus.PENDING,
+                    ESTIMATED_READY_MS,
+                    quota.charged() ? 1 : 0,
+                    quota.balanceAfter());
+        } catch (RuntimeException exception) {
+            releaseOnFailure.run();
+            throw exception;
+        }
+    }
+
+    /**
+     * 注册事务回滚时归还每日解析名额；无事务上下文或同步调用失败时由调用方 catch 兜底归还，
+     * AtomicBoolean 保证同一请求只归还一次，避免提交成功被多扣或回滚被重复扣减。
+     */
+    private Runnable releaseDailyParseOnFailure(long userId) {
+        AtomicBoolean released = new AtomicBoolean(false);
+        Runnable release = () -> {
+            if (released.compareAndSet(false, true)) {
+                try {
+                    quotaService.releaseDailyResumeParse(userId);
+                } catch (RuntimeException exception) {
+                    log.warn(
+                            "每日简历解析计数归还失败：userId={} reason={}",
+                            userId,
+                            exception.getClass().getSimpleName());
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != TransactionSynchronization.STATUS_COMMITTED) {
+                        release.run();
+                    }
+                }
+            });
+        }
+        return release;
     }
 
     @Transactional(readOnly = true)

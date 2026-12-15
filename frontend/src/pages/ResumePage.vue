@@ -99,21 +99,25 @@ const editorResume = computed<Resume | null>(() =>
 const selectedReady = computed(() => detail.value?.status === 'READY')
 const parsingCount = computed(() => list.value.filter((item) => item.status === 'PARSING').length)
 
+/** 当前轮询目标 id：固定为启动轮询时的简历，不随 selectedId 变化。 */
+let pollTargetId = ''
+
 const poller = usePolling(async () => {
-  const id = selectedId.value
+  const id = pollTargetId
   if (!id) return false
   try {
     const resume = await resumesApi.getResume(id)
-    if (selectedId.value === id) {
+    patchSummary(resume)
+    const selected = selectedId.value === id
+    if (selected) {
       detail.value = resume
       detailError.value = null
     }
-    patchSummary(resume)
     if (resume.status === 'PARSING') return true
     if (resume.status === 'READY') {
-      toast('简历解析完成', 'success', resume.title)
+      if (selected) toast('简历解析完成', 'success', resume.title)
       void loadList()
-    } else {
+    } else if (selected) {
       toast('简历解析失败', 'error', '可重新解析，或直接手动编辑结构化内容')
     }
     return false
@@ -157,6 +161,9 @@ async function loadList(): Promise<void> {
 }
 
 async function loadDetail(id: string): Promise<void> {
+  // 切换简历时先停旧轮询，避免旧目标继续拉取或误发解析完成提示。
+  poller.stop()
+  pollTargetId = id
   detailLoading.value = true
   detailError.value = null
   try {
@@ -174,6 +181,8 @@ async function loadDetail(id: string): Promise<void> {
 watch(selectedId, (id) => {
   syncLayout()
   if (!id) {
+    poller.stop()
+    pollTargetId = ''
     detail.value = null
     return
   }
@@ -208,12 +217,11 @@ async function handleFile(file: File): Promise<void> {
   try {
     const result = await resumesApi.uploadResume(file)
     await loadList()
-    selectedId.value = result.id
-    void loadDetail(result.id)
+    if (selectedId.value !== result.id) selectedId.value = result.id
+    else void loadDetail(result.id)
     if (!isDesktop.value) mobileDetailOpen.value = true
     uploadOpen.value = false
     if (result.parseStatus === 'PARSING') {
-      poller.start()
       toast('已上传，正在解析', 'info', '解析完成后会自动展示结构化结果')
     } else {
       toast('简历已就绪', 'success', result.title)
@@ -304,6 +312,7 @@ async function reparse(): Promise<void> {
     target.status = 'PARSING'
     target.progress = 45
     patchSummary(target)
+    pollTargetId = target.id
     poller.start()
     toast('已提交重新解析', 'info', '每份简历每小时最多 2 次，不重复扣额度')
   } catch (cause) {
@@ -355,6 +364,7 @@ async function confirmDelete(): Promise<void> {
     deleteTarget.value = null
     deleteError.value = ''
     poller.stop()
+    pollTargetId = ''
     if (selectedId.value === target.id) {
       selectedId.value = ''
       detail.value = null

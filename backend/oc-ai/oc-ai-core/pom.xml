@@ -13,6 +13,10 @@
   <name>oc-ai-core</name>
   <description>AI 工具服务共享库：DeepSeek 工具客户端、内部鉴权、DTO 与调用日志</description>
 
+  <properties>
+    <jacoco.line.minimum>0.40</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

@@ -1,7 +1,10 @@
 # OfferCoach 一键部署：PostgreSQL + Redis + oc-app + 前端 Nginx。
 # 用法：cp .env.example .env && docker compose up -d --build
 # 仅用于本地/演示环境；生产请按 docs/ops/deployment.md 配置独立密钥与 HTTPS。
-# AI 工具服务与支付服务仍按 README 在宿主机运行（默认经 host.docker.internal 访问）。
+# AI 工具服务与支付服务仍按 README 在宿主机运行（默认经 host.docker.internal 访问）；
+# 也可用 backend/compose.yaml 的 ai / pay profile，或叠加 compose.miniapp.yaml。
+# 应用默认关闭固定验证码；本机演示需要时由 .env 的 DEV_VERIFY_CODE_ENABLED=true 显式开启。
+# 只依赖 PG16（pg_trgm 扩展/索引已建但检索未使用）+ Redis 7.2；无 RabbitMQ/MinIO/Milvus。
 name: offercoach
 
 x-logging: &default-logging
@@ -32,20 +35,24 @@ services:
 
   redis:
     image: redis:7.2-alpine
+    environment:
+      # 可选密码：留空则不启用 requirepass（默认）；设置后容器与 oc-app 使用同一口令。
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     command:
-      - redis-server
-      - --appendonly
-      - "yes"
-      - --maxmemory
-      - 512mb
-      - --maxmemory-policy
-      - volatile-lru
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy volatile-lru --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy volatile-lru
+        fi
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'if [ -n "$$REDIS_PASSWORD" ]; then redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG; else redis-cli ping | grep -q PONG; fi']
       interval: 5s
       timeout: 3s
       retries: 20
@@ -65,6 +72,8 @@ services:
       DB_PASSWORD: ${PG_PASSWORD:-change_me_local}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       STORAGE_ROOT: /data/storage
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8082,http://127.0.0.1:8082}
       DEMO_ENABLED: ${DEMO_ENABLED:-false}
@@ -72,9 +81,15 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       # 固定验证码默认关闭；本机演示需要的话在 .env 里显式设 DEV_VERIFY_CODE_ENABLED=true。
       DEV_VERIFY_CODE_ENABLED: ${DEV_VERIFY_CODE_ENABLED:-false}
+      DEV_VERIFY_CODE: ${DEV_VERIFY_CODE:-123456}
+      REGISTER_INVITE_ENABLED: ${REGISTER_INVITE_ENABLED:-false}
+      REGISTER_INVITE_CODE: ${REGISTER_INVITE_CODE:-}
       ADMIN_ENABLED: ${ADMIN_ENABLED:-false}
+      ADMIN_BOOTSTRAP_ENABLED: ${ADMIN_BOOTSTRAP_ENABLED:-false}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NICKNAME: ${ADMIN_NICKNAME:-管理员}
+      ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-}
       AI_ENABLED: ${AI_ENABLED:-false}
       AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
       AI_API_KEY: ${AI_API_KEY:-}
@@ -84,12 +99,26 @@ services:
       AI_TIMEOUT: ${AI_TIMEOUT:-60s}
       OC_AI_MAX_TOKENS: ${OC_AI_MAX_TOKENS:-1800}
       OC_AI_PROBE_TIMEOUT: ${OC_AI_PROBE_TIMEOUT:-90s}
+      AI_ALLOW_PRIVATE_HOSTS: ${AI_ALLOW_PRIVATE_HOSTS:-false}
+      AI_SSE_ENABLED: ${AI_SSE_ENABLED:-false}
+      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-0}
+      AI_SEARCH_MAX_COUNT: ${AI_SEARCH_MAX_COUNT:-10}
+      AI_PRICE_INPUT_MICROS: ${AI_PRICE_INPUT_MICROS:-2000000}
+      AI_PRICE_OUTPUT_MICROS: ${AI_PRICE_OUTPUT_MICROS:-8000000}
+      AI_PRICE_DEEPSEEK_CHAT_INPUT_MICROS: ${AI_PRICE_DEEPSEEK_CHAT_INPUT_MICROS:-2000000}
+      AI_PRICE_DEEPSEEK_CHAT_OUTPUT_MICROS: ${AI_PRICE_DEEPSEEK_CHAT_OUTPUT_MICROS:-8000000}
       OC_AI_SECRET: ${OC_AI_SECRET:-}
       # 并发闸门与熔断：供应商变慢时只占少量请求线程，其余立即降级。
       AI_MAX_CONCURRENT_CALLS: ${AI_MAX_CONCURRENT_CALLS:-8}
       AI_QUEUE_WAIT: ${AI_QUEUE_WAIT:-200ms}
       AI_BREAKER_FAILURE_THRESHOLD: ${AI_BREAKER_FAILURE_THRESHOLD:-10}
       AI_BREAKER_OPEN_DURATION: ${AI_BREAKER_OPEN_DURATION:-30s}
+      # 非技术岗出题前的联网检索（关闭后只依据 JD / 简历生成）。
+      QUESTION_SEARCH_GROUNDING_ENABLED: ${QUESTION_SEARCH_GROUNDING_ENABLED:-true}
+      QUESTION_SEARCH_MAX_QUERIES: ${QUESTION_SEARCH_MAX_QUERIES:-2}
+      QUESTION_SEARCH_RESULTS_PER_QUERY: ${QUESTION_SEARCH_RESULTS_PER_QUERY:-6}
+      QUESTION_SEARCH_MAX_EVIDENCE_CHARS: ${QUESTION_SEARCH_MAX_EVIDENCE_CHARS:-3600}
+      QUESTION_SEARCH_CACHE_HOURS: ${QUESTION_SEARCH_CACHE_HOURS:-24}
       OC_AI_INTERNAL_TOKEN: ${OC_AI_INTERNAL_TOKEN:-}
       AI_ASR_BASE_URL: ${AI_ASR_BASE_URL:-http://host.docker.internal:8094}
       AI_TTS_BASE_URL: ${AI_TTS_BASE_URL:-http://host.docker.internal:8095}
@@ -100,12 +129,23 @@ services:
       OC_PAY_INTERNAL_TOKEN: ${OC_PAY_INTERNAL_TOKEN:-}
       # 可信代理：由前端 Nginx 以 X-Proxy-Secret 发出；两者必须一致，留空则忽略代理头。
       AUTH_PROXY_SECRET: ${AUTH_PROXY_SECRET:-}
+      # JWT PEM 路径（容器内路径；生产需自行挂载密钥文件）；留空仅 local 使用开发临时密钥。
+      JWT_PRIVATE_KEY_PATH: ${JWT_PRIVATE_KEY_PATH:-}
+      JWT_PUBLIC_KEY_PATH: ${JWT_PUBLIC_KEY_PATH:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # 设备指纹散列盐（留空时应用按开发默认处理；生产建议显式随机配置）。
+      DEVICE_SALT: ${DEVICE_SALT:-}
       # 运维参数透传（留空即用应用默认值）。
       SCHEDULING_POOL_SIZE: ${SCHEDULING_POOL_SIZE:-4}
       RETENTION_AI_CALL_DAYS: ${RETENTION_AI_CALL_DAYS:-90}
       RETENTION_AUDIT_DAYS: ${RETENTION_AUDIT_DAYS:-1095}
       RETENTION_PAYMENT_NOTIFY_DAYS: ${RETENTION_PAYMENT_NOTIFY_DAYS:-180}
+      RETENTION_CRON: ${RETENTION_CRON:-0 30 3 * * *}
+      RETENTION_ZONE: ${RETENTION_ZONE:-Asia/Shanghai}
+      VOICE_RETENTION_DAYS: ${VOICE_RETENTION_DAYS:-7}
+      VOICE_RETENTION_CRON: ${VOICE_RETENTION_CRON:-0 0 4 * * *}
       SUBSCRIPTION_EXPIRY_CRON: ${SUBSCRIPTION_EXPIRY_CRON:-0 10 3 * * *}
+      # 生产必须设置（ProductionSafetyValidator 拒绝空值）；本地留空则不校验。
       METRICS_TOKEN: ${METRICS_TOKEN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"

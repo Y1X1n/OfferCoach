@@ -1,7 +1,8 @@
 # AI 服务与 Prompt 工程
 
-> 状态：生效 ｜ 版本：v1.1 ｜ 更新：2026-11-07
-> 服务：`ai-orchestrator`（FastAPI + LangChain）｜ 关联：[难点方案](./key-challenges.md)
+> 状态：留档（历史设计稿，未按此实现）｜ 版本：v1.2 ｜ 更新：2026-12-15
+> **现状提示**：本文描述的 `ai-orchestrator`（Python FastAPI + LangChain）、Milvus 检索、bge 嵌入 / 重排、目录结构与模型路由**均未采用**。现行实现见 [architecture.md](./architecture.md) ADR-014：Java `oc-ai-client` 调 OpenAI 兼容 `/chat/completions`，`AiGateway` / `PromptProvider` 负责 Prompt、预算与降级，图片 / 语音 / 联网走 `oc-ai` 工具服务；题库检索为岗位族 + 关键词 + 字符 bigram（无向量库）。本文仅作历史方案留档。
+> 关联：[难点方案](./key-challenges.md)（同为历史留档）
 
 ## 1. 职责边界
 

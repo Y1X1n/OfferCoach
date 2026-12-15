@@ -51,6 +51,8 @@ public class AlipayChannel implements PaymentChannel {
     private static final String REFUND_METHOD = "alipay.trade.refund";
     private static final DateTimeFormatter TIMESTAMP_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneOffset.ofHours(8));
+    /** timeout_express 合理上下界：至少 1 分钟，最长 24 小时（订单过期由本地策略控制）。 */
+    private static final long MAX_TIMEOUT_MINUTES = 24L * 60;
 
     private final PayChannelProperties properties;
     private final PayOpsProperties ops;
@@ -101,8 +103,9 @@ public class AlipayChannel implements PaymentChannel {
         biz.put("out_trade_no", order.orderNo());
         biz.put("total_amount", yuan(order.amountCents()));
         biz.put("subject", order.subject());
-        if (order.expiresAt() != null) {
-            biz.put("timeout_express", "30m");
+        String timeoutExpress = timeoutExpress(order.expiresAt());
+        if (timeoutExpress != null) {
+            biz.put("timeout_express", timeoutExpress);
         }
         JsonNode response = invoke(PRECREATE_METHOD, biz);
         String codeUrl = response.path("qr_code").asText("");
@@ -214,13 +217,13 @@ public class AlipayChannel implements PaymentChannel {
             throw new PayException(PayErrorKind.UPSTREAM_FAILED, "支付宝请求失败", exception);
         }
         if (response.statusCode() / 100 != 2) {
-            throw new PayException(PayErrorKind.UPSTREAM_FAILED, "支付宝返回 " + response.statusCode());
+            throw new PayException(errorKindForStatus(response.statusCode()), "支付宝返回 " + response.statusCode());
         }
         return parseResponse(response.body(), method);
     }
 
     /**
-     * 校验并取出 {@code alipay_<method>_response} 业务节点；非成功码抛出上游失败。
+     * 校验并取出 {@code alipay_<method>_response} 业务节点；非成功码按业务码分类抛错（4xxxx 为确定性拒绝）。
      *
      * <p>同步响应同样必须验签：HTTPS 只保护传输，如果网关地址被改错、DNS 或代理被劫持、
      * 或者有人把 gateway 指向一个自建服务，不验签就等于完全信任对端——一条伪造的
@@ -246,7 +249,7 @@ public class AlipayChannel implements PaymentChannel {
         if (!SUCCESS_CODE.equals(code)) {
             String message =
                     business.path("sub_msg").asText(business.path("msg").asText("未知错误"));
-            throw new PayException(PayErrorKind.UPSTREAM_FAILED, "支付宝业务失败：" + message);
+            throw new PayException(errorKindForBusinessCode(code), "支付宝业务失败：" + message);
         }
         return business;
     }
@@ -367,6 +370,29 @@ public class AlipayChannel implements PaymentChannel {
             }
         }
         return -1;
+    }
+
+    /**
+     * 支付宝业务码分类：4xxxx 为确定性业务/参数拒绝（重试不会成功），20000 服务不可用、空码或未知码按上游故障重试。
+     */
+    static PayErrorKind errorKindForBusinessCode(String code) {
+        return code != null && code.startsWith("4") ? PayErrorKind.CHANNEL_REJECTED : PayErrorKind.UPSTREAM_FAILED;
+    }
+
+    /** HTTP 4xx（除 408/429）视为确定性拒绝，5xx/超时类按可重试处理。 */
+    static PayErrorKind errorKindForStatus(int status) {
+        boolean rejected = status >= 400 && status < 500 && status != 408 && status != 429;
+        return rejected ? PayErrorKind.CHANNEL_REJECTED : PayErrorKind.UPSTREAM_FAILED;
+    }
+
+    static String timeoutExpress(Instant expiresAt) {
+        if (expiresAt == null) {
+            return null;
+        }
+        long remainingSeconds = expiresAt.getEpochSecond() - Instant.now().getEpochSecond();
+        long minutes = Math.max(1L, (remainingSeconds + 59) / 60);
+        minutes = Math.min(minutes, MAX_TIMEOUT_MINUTES);
+        return minutes + "m";
     }
 
     private String notifyUrl() {

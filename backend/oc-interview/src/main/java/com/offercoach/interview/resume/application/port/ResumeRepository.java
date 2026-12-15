@@ -36,6 +36,12 @@ public interface ResumeRepository {
     void updateParseState(long id, String parseStatus, String parseError);
 
     /**
+     * 仅当仍处于 PENDING/PARSING 时置为 PARSING；返回 false 表示简历已被看门狗置 FAILED 或已 READY，
+     * 调用方应放弃本次解析。
+     */
+    boolean markParsing(long id);
+
+    /**
      * 看门狗：超时仍停留在 PENDING/PARSING 的简历 ID。
      */
     List<Long> findStaleParsingIds(java.time.OffsetDateTime cutoff, int limit);

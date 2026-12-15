@@ -167,7 +167,8 @@ public class AdminQuestionService {
                             validated.sourceUrl(),
                             validated.sourceLicense(),
                             validated.language());
-                    String sourcePath = "admin-import:" + batchId + ":" + index;
+                    // 稳定来源路径：去重由唯一索引 (source_repo, source_path, stem_hash) 按题干生效，不随批次变化。
+                    String sourcePath = "admin-import";
                     int inserted = questionRepository.insertImported(question, repo, sourcePath, actorId);
                     if (inserted > 0) {
                         success++;

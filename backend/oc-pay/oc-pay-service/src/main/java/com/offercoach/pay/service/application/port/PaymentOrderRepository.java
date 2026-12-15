@@ -58,6 +58,11 @@ public interface PaymentOrderRepository {
 
     List<PaymentOrder> findPendingNotify(int maxAttempts, int limit);
 
+    /**
+     * 刷新订单 updated_at，供扫描任务轮转队列避免队首阻塞。
+     */
+    void touch(String orderNo);
+
     void recordNotify(
             String orderNo,
             String channel,

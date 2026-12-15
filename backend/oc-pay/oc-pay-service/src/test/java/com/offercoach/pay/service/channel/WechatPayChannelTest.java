@@ -10,7 +10,9 @@ import com.offercoach.pay.config.PayProperties;
 import com.offercoach.pay.service.TestKeys;
 import com.offercoach.pay.service.config.PayChannelProperties;
 import com.offercoach.pay.service.config.PayOpsProperties;
+import com.offercoach.pay.service.crypto.Pem;
 import com.offercoach.pay.service.crypto.RsaSigner;
+import com.offercoach.pay.service.error.PayErrorKind;
 import com.offercoach.pay.service.error.PayException;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpResponse;
@@ -55,6 +57,31 @@ class WechatPayChannelTest {
     }
 
     @Test
+    void notAvailableWithoutPlatformVerifier() {
+        PayChannelProperties properties = new PayChannelProperties();
+        PayChannelProperties.Wechat wechat = properties.getWechat();
+        wechat.setEnabled(true);
+        wechat.setAppId("wx-app");
+        wechat.setMchId("mch-1");
+        wechat.setMerchantSerialNo("serial-1");
+        wechat.setApiV3Key(API_V3_KEY);
+        wechat.setPrivateKeyPem(keys.privatePem());
+        WechatPayChannel noVerifier =
+                new WechatPayChannel(properties, new PayOpsProperties(), mapper, new PayProperties());
+
+        assertThat(noVerifier.available()).isFalse();
+    }
+
+    @Test
+    void classifiesHttpStatusForRefundConvergence() {
+        assertThat(WechatPayChannel.errorKindForStatus(400)).isEqualTo(PayErrorKind.CHANNEL_REJECTED);
+        assertThat(WechatPayChannel.errorKindForStatus(404)).isEqualTo(PayErrorKind.CHANNEL_REJECTED);
+        assertThat(WechatPayChannel.errorKindForStatus(429)).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+        assertThat(WechatPayChannel.errorKindForStatus(500)).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+        assertThat(WechatPayChannel.errorKindForStatus(503)).isEqualTo(PayErrorKind.UPSTREAM_FAILED);
+    }
+
+    @Test
     void parseNotifyVerifiesAndDecrypts() {
         String body = notifyBody();
         Map<String, String> headers = signedHeaders(body, freshTimestamp(), "nonce-abc");
@@ -82,6 +109,98 @@ class WechatPayChannelTest {
         headers.put("Wechatpay-Signature", "invalid-signature");
 
         assertThatThrownBy(() -> channel.parseNotify(headers, body)).isInstanceOf(PayException.class);
+    }
+
+    @Test
+    void parseNotifyDecryptFailureBecomesValidationFailed() {
+        ObjectNode resource = mapper.createObjectNode();
+        resource.put("algorithm", "AEAD_AES_256_GCM");
+        resource.put("ciphertext", "not-a-valid-ciphertext");
+        resource.put("nonce", NONCE);
+        resource.put("associated_data", AAD);
+        ObjectNode root = mapper.createObjectNode();
+        root.put("event_type", "TRANSACTION.SUCCESS");
+        root.set("resource", resource);
+        String body = root.toString();
+        Map<String, String> headers = signedHeaders(body, freshTimestamp(), "nonce-abc");
+
+        assertThatThrownBy(() -> channel.parseNotify(headers, body))
+                .isInstanceOf(PayException.class)
+                .satisfies(exception ->
+                        assertThat(((PayException) exception).kind()).isEqualTo(PayErrorKind.VALIDATION_FAILED));
+    }
+
+    @Test
+    void verifyResponseRejectsWhenPlatformCertificateMissing() {
+        PayChannelProperties properties = new PayChannelProperties();
+        PayChannelProperties.Wechat wechat = properties.getWechat();
+        wechat.setEnabled(true);
+        wechat.setAppId("wx-app");
+        wechat.setMchId("mch-1");
+        wechat.setMerchantSerialNo("serial-1");
+        wechat.setApiV3Key(API_V3_KEY);
+        wechat.setPrivateKeyPem(keys.privatePem());
+        WechatPayChannel noKeyChannel =
+                new WechatPayChannel(properties, new PayOpsProperties(), mapper, new PayProperties());
+
+        assertThatThrownBy(() -> noKeyChannel.verifyResponseSignature(response(Map.of())))
+                .isInstanceOf(PayException.class);
+    }
+
+    @Test
+    void verifyResponseRejectsMissingSignatureHeaders() {
+        assertThatThrownBy(() -> channel.verifyResponseSignature(response(Map.of())))
+                .isInstanceOf(PayException.class);
+    }
+
+    @Test
+    void verifyResponseRejectsStaleTimestamp() {
+        String timestamp = "1700000000";
+        Map<String, List<String>> headers = Map.of(
+                "Wechatpay-Timestamp", List.of(timestamp),
+                "Wechatpay-Nonce", List.of("nonce-1"),
+                "Wechatpay-Signature", List.of("invalid"));
+
+        assertThatThrownBy(() -> channel.verifyResponseSignature(response(headers)))
+                .isInstanceOf(PayException.class);
+    }
+
+    @Test
+    void verifyResponseAcceptsValidSignature() {
+        String body = "{\"code_url\":\"weixin://qr\"}";
+        String timestamp = freshTimestamp();
+        String nonce = "nonce-response";
+        PrivateKey privateKey = Pem.privateKey(null, keys.privatePem());
+        String signature = RsaSigner.signBase64(privateKey, timestamp + "\n" + nonce + "\n" + body + "\n");
+        Map<String, List<String>> headers = Map.of(
+                "Wechatpay-Timestamp", List.of(timestamp),
+                "Wechatpay-Nonce", List.of(nonce),
+                "Wechatpay-Signature", List.of(signature));
+
+        assertThatCode(() -> channel.verifyResponseSignature(response(headers, body)))
+                .doesNotThrowAnyException();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static HttpResponse<String> response(Map<String, ?> headers) {
+        return response(headers, "{}");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static HttpResponse<String> response(Map<String, ?> headers, String body) {
+        Map<String, List<String>> headerMap = new HashMap<>();
+        headers.forEach((name, value) -> {
+            if (value instanceof List<?> list) {
+                headerMap.put(name, list.stream().map(String::valueOf).toList());
+            } else {
+                headerMap.put(name, List.of(String.valueOf(value)));
+            }
+        });
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.headers()).thenReturn(HttpHeaders.of(headerMap, (k, v) -> true));
+        when(response.body()).thenReturn(body);
+        when(response.statusCode()).thenReturn(200);
+        return response;
     }
 
     private String notifyBody() {
@@ -137,16 +256,5 @@ class WechatPayChannelTest {
 
         assertThatCode(() -> channel.verifyResponseSignature(response(headers, body)))
                 .doesNotThrowAnyException();
-    }
-
-    private static HttpResponse<String> response(Map<String, String> headers, String body) {
-        Map<String, List<String>> headerMap = new HashMap<>();
-        headers.forEach((name, value) -> headerMap.put(name, List.of(value)));
-        HttpHeaders httpHeaders = HttpHeaders.of(headerMap, (name, value) -> true);
-        HttpResponse<String> response = mock(HttpResponse.class);
-        when(response.headers()).thenReturn(httpHeaders);
-        when(response.body()).thenReturn(body);
-        when(response.statusCode()).thenReturn(200);
-        return response;
     }
 }

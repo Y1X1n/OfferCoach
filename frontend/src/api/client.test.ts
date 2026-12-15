@@ -139,6 +139,60 @@ describe('request', () => {
   })
 })
 
+describe('超时控制', () => {
+  it('timeoutMs 到期后中止请求并抛出 NETWORK_ERROR', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementationOnce(
+        (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'))
+            })
+          }),
+      )
+
+      const pending = request('/jds/preview', { method: 'POST', timeoutMs: 500 })
+      const assertion = expect(pending).rejects.toMatchObject({
+        code: 'NETWORK_ERROR',
+        message: '请求超时，请检查网络后重试',
+        retryable: true,
+      })
+      await vi.advanceTimersByTimeAsync(499)
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('未传 timeoutMs 时 JSON 请求默认 30s', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementationOnce(
+        (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'))
+            })
+          }),
+      )
+
+      const pending = request('/jds')
+      const assertion = expect(pending).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('401 刷新', () => {
   it('刷新成功后重放原请求一次', async () => {
     setAccessToken('expired')

@@ -45,4 +45,11 @@ management:
       # 生产健康端点不返回组件详情。
       show-details: never
 
+# 生产关闭接口文档，避免 /v3/api-docs、/swagger-ui 对匿名暴露；SecurityConfig 同步收紧为仅 ADMIN 可访问。
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 # 日志沿用 logback-spring.xml：非 local profile 输出 JSON，无需在此重复配置。

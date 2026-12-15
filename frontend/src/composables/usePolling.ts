@@ -43,8 +43,9 @@ export function usePolling(
   let currentInterval = baseInterval
   let startedAt = 0
   /**
-   * 每轮 start 递增。轮询任务里通常读响应式状态（如当前路由参数），一次 start→stop→start
-   * 之后旧任务的结果仍会返回：只看 `running` 会把新轮询一并停掉。
+   * 轮询代次：start/stop 与页面隐藏/恢复时自增。schedule 捕获 expected，tick 在 await 前校验，
+   * 返回后若代次已变说明期间被停止、重启或切过页面可见性，旧的迟到结果既不能停止新轮询，
+   * 也不能再排一个定时器造成双计时器。
    */
   let generation = 0
 
@@ -78,7 +79,7 @@ export function usePolling(
     } catch {
       keepGoing = false
     }
-    // 任务期间可能已经 stop 或重新 start：旧那一轮的结果不能再影响新一轮。
+    // 任务期间可能已经 stop、重新 start 或切过页面可见性：旧那一轮的结果不能再影响新一轮。
     if (!running || expected !== generation) return
     if (!keepGoing) {
       stop()
@@ -94,17 +95,21 @@ export function usePolling(
   function onVisibilityChange(): void {
     if (!running) return
     if (typeof document !== 'undefined' && document.hidden) {
-      clearTimer()
       paused = true
+      // 隐藏时作废在途 tick 的迟到结果，避免其与恢复可见后的 schedule(0) 叠加成双轮询链。
+      generation += 1
+      clearTimer()
       return
     }
     if (paused) {
       paused = false
+      generation += 1
       schedule(0)
     }
   }
 
   function stop(): void {
+    generation += 1
     running = false
     paused = false
     clearTimer()

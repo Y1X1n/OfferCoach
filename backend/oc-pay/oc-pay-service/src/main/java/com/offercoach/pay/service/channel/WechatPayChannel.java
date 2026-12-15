@@ -77,7 +77,14 @@ public class WechatPayChannel implements PaymentChannel {
                 && hasText(wechat.getMchId())
                 && hasText(wechat.getMerchantSerialNo())
                 && hasText(wechat.getApiV3Key())
-                && (hasText(wechat.getPrivateKeyPath()) || hasText(wechat.getPrivateKeyPem()));
+                && (hasText(wechat.getPrivateKeyPath()) || hasText(wechat.getPrivateKeyPem()))
+                && hasPlatformVerifier(wechat);
+    }
+
+    private static boolean hasPlatformVerifier(PayChannelProperties.Wechat wechat) {
+        return hasText(wechat.getPlatformCertPath())
+                || hasText(wechat.getPlatformPublicKeyPath())
+                || hasText(wechat.getPlatformPublicKeyPem());
     }
 
     @Override
@@ -178,11 +185,17 @@ public class WechatPayChannel implements PaymentChannel {
         }
         JsonNode root = parse(body);
         JsonNode resource = root.path("resource");
-        String plain = AesGcm.decryptToString(
-                wechat.getApiV3Key(),
-                resource.path("nonce").asText(""),
-                resource.path("associated_data").asText(""),
-                resource.path("ciphertext").asText(""));
+        String plain;
+        try {
+            plain = AesGcm.decryptToString(
+                    wechat.getApiV3Key(),
+                    resource.path("nonce").asText(""),
+                    resource.path("associated_data").asText(""),
+                    resource.path("ciphertext").asText(""));
+        } catch (RuntimeException exception) {
+            // 解密失败属于不可信回调（密钥不匹配/密文被篡改），统一按校验失败处理并留审计。
+            throw new PayException(PayErrorKind.VALIDATION_FAILED, "微信回调解密失败", exception);
+        }
         JsonNode data = parse(plain);
         String tradeState = data.path("trade_state").asText("");
         Integer amount = data.path("amount").path("total").isNumber()
@@ -237,21 +250,27 @@ public class WechatPayChannel implements PaymentChannel {
         verifyResponseSignature(response);
         if (response.statusCode() / 100 != 2) {
             throw new PayException(
-                    PayErrorKind.UPSTREAM_FAILED, upstreamMessage(response.body(), response.statusCode()));
+                    errorKindForStatus(response.statusCode()), upstreamMessage(response.body(), response.statusCode()));
         }
         return parse(response.body());
     }
 
+    /** HTTP 4xx（除 408/429）为渠道确定性拒绝；5xx/408/429 属可重试的上游故障。 */
+    static PayErrorKind errorKindForStatus(int status) {
+        boolean rejected = status >= 400 && status < 500 && status != 408 && status != 429;
+        return rejected ? PayErrorKind.CHANNEL_REJECTED : PayErrorKind.UPSTREAM_FAILED;
+    }
+
     /**
-     * 校验响应签名；未配置平台证书时跳过并告警（生产应配置）。
+     * 校验响应签名（fail-closed）：平台证书未配置、签名头缺失或时间戳超出窗口均拒绝，
+     * 避免上游/中间人伪造响应绕过验签。
      *
      * <p>包级可见是为了让测试能直接喂构造出来的响应，不必起 HTTP 服务。</p>
      */
     void verifyResponseSignature(HttpResponse<String> response) {
         PublicKey key = platformKey();
         if (key == null) {
-            log.warn("未配置微信平台证书，跳过响应验签");
-            return;
+            throw new PayException(PayErrorKind.UPSTREAM_FAILED, "未配置微信平台证书，拒绝未验签响应");
         }
         String timestamp = response.headers().firstValue("Wechatpay-Timestamp").orElse(null);
         String nonce = response.headers().firstValue("Wechatpay-Nonce").orElse(null);
@@ -261,6 +280,15 @@ public class WechatPayChannel implements PaymentChannel {
             // 不能"缺头就放行"——对账路径会拿这条响应去 markPaid 并发额度，
             // 等于给伪造的 trade_state=SUCCESS 开了口子。按上游异常拒绝，留下轮重查。
             throw new PayException(PayErrorKind.UPSTREAM_FAILED, "微信响应缺少签名头，无法验证来源");
+        }
+        long seconds;
+        try {
+            seconds = Long.parseLong(timestamp.strip());
+        } catch (NumberFormatException exception) {
+            throw new PayException(PayErrorKind.UPSTREAM_FAILED, "微信响应时间戳非法");
+        }
+        if (Math.abs(Instant.now().getEpochSecond() - seconds) > ops.getNotifyMaxSkewSeconds()) {
+            throw new PayException(PayErrorKind.UPSTREAM_FAILED, "微信响应时间戳超出允许窗口");
         }
         if (!RsaSigner.verify(key, timestamp + "\n" + nonce + "\n" + response.body() + "\n", signature)) {
             throw new PayException(PayErrorKind.UPSTREAM_FAILED, "微信响应验签失败");

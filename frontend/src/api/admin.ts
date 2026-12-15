@@ -475,7 +475,7 @@ export async function updateAiConfig(payload: AdminAiConfigPayload): Promise<voi
 }
 
 export async function testAiConfig(): Promise<AdminAiTestResult> {
-  // 探活要等一次完整模型调用（推理模型可达 40s+），不能用默认 30s。
+  // 探活要等一次完整模型调用（推理模型可达 40s+，后端探活默认 90s），不能用默认 30s。
   const raw = await request<unknown>('/admin/ai-config/test', {
     method: 'POST',
     timeoutMs: 120_000,

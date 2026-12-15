@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 /**
- * 安全兜底必须"默认校验、显式豁免"。
+ * 安全兜底必须"默认校验、显式豁免"；生产还需拒绝默认 DB 口令与缺失 METRICS_TOKEN。
  *
  * <p>此前是 {@code @Profile("prod")}：部署时漏设 {@code SPRING_PROFILES_ACTIVE}（或缺省成 local）
  * 整套校验静默跳过，应用带着固定验证码与空代理密钥正常启动。这里钉住新的语义：
@@ -22,6 +22,12 @@ class ProductionSafetyValidatorTest {
 
     private ProductionSafetyValidator validator(MockEnvironment environment) {
         environment.setProperty("oc.demo.enabled", "false");
+        if (environment.getProperty("oc.metrics-token") == null) {
+            environment.setProperty("oc.metrics-token", "metrics-secret");
+        }
+        if (environment.getProperty("spring.datasource.password") == null) {
+            environment.setProperty("spring.datasource.password", "strong-db-password");
+        }
         return new ProductionSafetyValidator(environment, auth, cors);
     }
 
@@ -116,5 +122,41 @@ class ProductionSafetyValidatorTest {
         assertThatThrownBy(() -> validator(environment).run(null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("localhost:8082");
+    }
+
+    @Test
+    void missingMetricsTokenIsRejected() {
+        tighten();
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("oc.metrics-token", "");
+        environment.setActiveProfiles("prod");
+
+        assertThatThrownBy(() -> validator(environment).run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("oc.metrics-token");
+    }
+
+    @Test
+    void defaultDatabasePasswordIsRejected() {
+        tighten();
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("spring.datasource.password", "change_me_local");
+        environment.setActiveProfiles("prod");
+
+        assertThatThrownBy(() -> validator(environment).run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.password");
+    }
+
+    @Test
+    void legacyWeakDatabasePasswordIsRejected() {
+        tighten();
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("spring.datasource.password", "oc_dev_password");
+        environment.setActiveProfiles("prod");
+
+        assertThatThrownBy(() -> validator(environment).run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.password");
     }
 }

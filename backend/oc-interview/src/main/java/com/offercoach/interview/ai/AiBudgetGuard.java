@@ -1,6 +1,8 @@
 package com.offercoach.interview.ai;
 
 import com.offercoach.ai.AiProperties;
+import com.offercoach.common.time.BusinessDate;
+import java.time.OffsetDateTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,13 +42,17 @@ public class AiBudgetGuard {
             return cachedSpent >= budget;
         }
         try {
+            // 与额度/每日上限统一按业务时区（Asia/Shanghai）零点切日，避免 DB 时区与 Java 口径错位。
+            OffsetDateTime dayStart =
+                    BusinessDate.today().atStartOfDay(BusinessDate.ZONE).toOffsetDateTime();
             Long spent = jdbcTemplate.queryForObject(
                     """
                     SELECT COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0)
                     FROM ai_call_log
-                    WHERE created_at >= date_trunc('day', now())
+                    WHERE created_at >= ?
                     """,
-                    Long.class);
+                    Long.class,
+                    dayStart);
             cachedSpent = spent == null ? 0 : spent;
             cachedAtMillis = now;
             if (cachedSpent >= budget) {

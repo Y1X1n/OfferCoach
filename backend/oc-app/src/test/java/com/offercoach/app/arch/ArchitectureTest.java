@@ -50,5 +50,10 @@ class ArchitectureTest {
             .resideInAPackage("com.offercoach.ai..")
             .should()
             .dependOnClassesThat()
-            .resideInAnyPackage("com.offercoach.interview..", "com.offercoach.admin..", "com.offercoach.identity..");
+            .resideInAnyPackage(
+                    "com.offercoach.interview..",
+                    "com.offercoach.admin..",
+                    "com.offercoach.identity..",
+                    "com.offercoach.pay..",
+                    "com.offercoach.app..");
 }

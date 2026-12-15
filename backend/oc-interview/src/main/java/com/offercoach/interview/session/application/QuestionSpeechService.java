@@ -70,6 +70,12 @@ public class QuestionSpeechService {
         InterviewQuestion question = questionRepository
                 .findOwned(sessionId, questionId)
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND, Map.of("questionId", questionId)));
+        // 与题目列表同口径的可见性校验：仅当前题、已答/已跳过题或追问可朗读，避免越权探测未出的题。
+        boolean visible = questionRepository.listVisible(sessionId, session.currentSeq()).stream()
+                .anyMatch(item -> item.id() == questionId);
+        if (!visible) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, Map.of("reason", "NOT_CURRENT_QUESTION"));
+        }
         if (!runtimeConfig.tools().ttsEnabled()) {
             throw new BizException(
                     ErrorCode.AI_UNAVAILABLE, Map.of("reason", "NOT_CONFIGURED", "message", "题目朗读已被管理员关闭"));

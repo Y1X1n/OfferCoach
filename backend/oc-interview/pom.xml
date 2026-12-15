@@ -12,6 +12,10 @@
   <artifactId>oc-interview</artifactId>
   <name>oc-interview</name>
 
+  <properties>
+    <jacoco.line.minimum>0.38</jacoco.line.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.offercoach</groupId>

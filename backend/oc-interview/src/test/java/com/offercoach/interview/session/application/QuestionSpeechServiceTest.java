@@ -64,6 +64,7 @@ class QuestionSpeechServiceTest {
         when(platformSettings.snapshot()).thenReturn(PlatformSettingsFixtures.snapshot(3, 5, 20, 20));
         when(sessionRepository.findOwned(USER_ID, SESSION_ID)).thenReturn(Optional.of(session(SessionStatus.READY)));
         when(questionRepository.findOwned(SESSION_ID, QUESTION_ID)).thenReturn(Optional.of(question()));
+        when(questionRepository.listVisible(SESSION_ID, 1)).thenReturn(List.of(question()));
 
         service = new QuestionSpeechService(
                 sessionRepository, questionRepository, toolGateway, runtimeConfig, counterGuard, platformSettings);
@@ -128,6 +129,19 @@ class QuestionSpeechServiceTest {
                 .satisfies(exception ->
                         assertThat(((BizException) exception).errorCode()).isEqualTo(ErrorCode.STATE_CONFLICT));
 
+        verify(toolGateway, never()).speak(anyLong(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void invisibleQuestionIsRejectedBeforeCallingUpstream() {
+        when(questionRepository.listVisible(SESSION_ID, 1)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.speak(USER_ID, SESSION_ID, QUESTION_ID, null))
+                .isInstanceOf(BizException.class)
+                .satisfies(exception ->
+                        assertThat(((BizException) exception).errorCode()).isEqualTo(ErrorCode.STATE_CONFLICT));
+
+        verifyNoInteractions(counterGuard);
         verify(toolGateway, never()).speak(anyLong(), anyString(), any(), anyString());
     }
 

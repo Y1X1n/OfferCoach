@@ -311,7 +311,8 @@ public class ReportService {
 
     private record FeedbackCandidate(AnswerFeedback feedback, InterviewQuestion question) {}
 
-    private static String actionOf(String dimension, boolean technical) {
+    /** 包内可见以便测试校验技术岗/非技术岗的改进动作措辞。 */
+    static String actionOf(String dimension, boolean technical) {
         return switch (dimension) {
             case "content" -> "用 STAR 重写两段项目经历，突出个人职责与结果";
             case "structure" -> "练习先结论后展开，分点控制回答结构";
@@ -321,7 +322,8 @@ public class ReportService {
         };
     }
 
-    private static String resourceOf(String dimension, boolean technical) {
+    /** 包内可见以便测试校验技术岗/非技术岗的练习资源措辞。 */
+    static String resourceOf(String dimension, boolean technical) {
         String key = dimension == null ? "" : dimension.toLowerCase(Locale.ROOT);
         return switch (key) {
             case "content", "structure", "project" -> "STAR 模板与专项练习";

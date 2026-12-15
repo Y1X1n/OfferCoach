@@ -16,6 +16,8 @@ import com.offercoach.pay.service.error.PayException;
 import com.offercoach.pay.service.support.OrderNumbers;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -27,7 +29,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class OrderService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
     private static final String NOTIFY_PENDING = "PENDING";
+    private static final int MAX_IDEMPOTENCY_KEY = 128;
 
     private final PaymentOrderRepository orderRepository;
     private final PaymentRefundRepository refundRepository;
@@ -149,14 +153,45 @@ public class OrderService {
         PaymentRefund refund = reservation.refund();
         if (refund.status() == RefundStatus.CREATED) {
             PaymentChannel channel = registry.require(reservation.order().channel());
-            PaymentChannel.RefundOutcome outcome = channel.refund(reservation.order(), refund);
+            PaymentChannel.RefundOutcome outcome;
+            try {
+                outcome = channel.refund(reservation.order(), refund);
+            } catch (PayException exception) {
+                // 保持 CREATED 与预占金额：同一 refundNo 幂等重发由扫描任务收敛，避免重复退款。
+                log.warn("退款渠道调用失败，保留待重试：refundNo={} reason={}", refund.refundNo(), exception.getMessage());
+                throw exception;
+            } catch (RuntimeException exception) {
+                log.warn(
+                        "退款渠道调用异常，保留待重试：refundNo={} reason={}",
+                        refund.refundNo(),
+                        exception.getClass().getSimpleName());
+                throw new PayException(PayErrorKind.UPSTREAM_FAILED, "退款渠道调用失败", exception);
+            }
             if (outcome.success()) {
-                refundRepository.updateResult(refund.refundNo(), RefundStatus.SUCCESS, outcome.channelRefundId());
-                orderRepository.finalizeRefund(orderNo);
+                boolean completed =
+                        refundRepository.completeSuccess(refund.refundNo(), outcome.channelRefundId(), orderNo);
+                if (!completed) {
+                    // 未抢占到 SUCCESS 终态：重读确认结果（可能已被并发路径置 FAILED）。
+                    PaymentRefund latest = refundRepository
+                            .findByOrderIdempotency(orderNo, request.idempotencyKey())
+                            .orElse(refund);
+                    if (latest.status() != RefundStatus.SUCCESS) {
+                        throw new PayException(PayErrorKind.UPSTREAM_FAILED, "退款状态并发冲突，请重试");
+                    }
+                }
             } else {
-                refundRepository.updateResult(refund.refundNo(), RefundStatus.FAILED, outcome.channelRefundId());
-                orderRepository.releaseRefundAmount(orderNo, refund.amountCents());
-                throw new PayException(PayErrorKind.UPSTREAM_FAILED, "退款失败：" + outcome.message());
+                boolean released = refundRepository.failAndRelease(
+                        refund.refundNo(), outcome.channelRefundId(), orderNo, refund.amountCents());
+                if (released) {
+                    throw new PayException(PayErrorKind.UPSTREAM_FAILED, "退款失败：" + outcome.message());
+                }
+                // 未抢占到 FAILED 终态：可能已被并发路径置 SUCCESS，重读后退回真实状态。
+                PaymentRefund latest = refundRepository
+                        .findByOrderIdempotency(orderNo, request.idempotencyKey())
+                        .orElse(refund);
+                if (latest.status() != RefundStatus.SUCCESS) {
+                    throw new PayException(PayErrorKind.UPSTREAM_FAILED, "退款失败：" + outcome.message());
+                }
             }
             refund = refundRepository
                     .findByOrderIdempotency(orderNo, request.idempotencyKey())
@@ -212,6 +247,9 @@ public class OrderService {
         }
         if (request.idempotencyKey() == null || request.idempotencyKey().isBlank()) {
             throw new PayException(PayErrorKind.VALIDATION_FAILED, "缺少幂等键");
+        }
+        if (request.idempotencyKey().strip().length() > MAX_IDEMPOTENCY_KEY) {
+            throw new PayException(PayErrorKind.VALIDATION_FAILED, "幂等键过长");
         }
     }
 

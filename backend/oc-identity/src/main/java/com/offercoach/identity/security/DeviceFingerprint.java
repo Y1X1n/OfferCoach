@@ -9,7 +9,8 @@ import java.util.HexFormat;
 import org.springframework.stereotype.Component;
 
 /**
- * 注册设备指纹：优先客户端持久化 UUID，缺失时回退 UA + 来源地址；
+ * 注册设备指纹：优先客户端持久化 UUID，缺失时回退 UA + 客户端来源地址；
+ * 来源地址走 {@link ClientIpResolver}（仅可信代理场景采信 X-Real-IP，避免拿到 Nginx 容器 IP）；
  * 结果只存 SHA-256，用于同设备注册风控与自推荐识别。
  */
 @Component
@@ -19,9 +20,11 @@ public class DeviceFingerprint {
     private static final int MAX_DEVICE_ID = 128;
 
     private final String salt;
+    private final ClientIpResolver clientIpResolver;
 
-    public DeviceFingerprint(AuthProperties properties) {
+    public DeviceFingerprint(AuthProperties properties, ClientIpResolver clientIpResolver) {
         this.salt = properties.getDeviceSalt() == null ? "" : properties.getDeviceSalt();
+        this.clientIpResolver = clientIpResolver;
     }
 
     public String hash(HttpServletRequest request) {
@@ -33,7 +36,7 @@ public class DeviceFingerprint {
             basis = "id:" + (trimmed.length() <= MAX_DEVICE_ID ? trimmed : trimmed.substring(0, MAX_DEVICE_ID)) + "|ua:"
                     + safe(userAgent);
         } else {
-            basis = "ua:" + safe(userAgent) + "|ip:" + safe(request.getRemoteAddr());
+            basis = "ua:" + safe(userAgent) + "|ip:" + safe(clientIpResolver.resolve(request));
         }
         return sha256(salt + "|" + basis);
     }

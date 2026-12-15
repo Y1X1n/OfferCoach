@@ -55,6 +55,14 @@ public class NotifyService {
         } catch (PayException exception) {
             orderRepository.recordNotify(null, code.code(), null, null, false, false, truncate(exception.getMessage()));
             throw exception;
+        } catch (RuntimeException exception) {
+            // 解密等非 PayException 异常也按回调校验失败处理，避免 500 且不留审计。
+            PayException failure = new PayException(
+                    PayErrorKind.VALIDATION_FAILED,
+                    "回调解析失败：" + exception.getClass().getSimpleName(),
+                    exception);
+            orderRepository.recordNotify(null, code.code(), null, null, false, false, truncate(failure.getMessage()));
+            throw failure;
         }
         boolean handled;
         try {

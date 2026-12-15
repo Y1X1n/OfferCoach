@@ -1,6 +1,8 @@
 package com.offercoach.pay.service.infrastructure.persistence;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.OffsetDateTime;
+import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -44,10 +46,30 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefundDO> {
             """
             UPDATE payment_refund
             SET status = #{status}, channel_refund_id = #{channelRefundId}, updated_at = now()
-            WHERE refund_no = #{refundNo}
+            WHERE refund_no = #{refundNo} AND status = 'CREATED'
             """)
     int updateResult(
             @Param("refundNo") String refundNo,
             @Param("status") String status,
             @Param("channelRefundId") String channelRefundId);
+
+    /**
+     * 超时未收敛的 CREATED 退款：按 updated_at 轮转，避免无法成功的记录长期占据队首。
+     */
+    @Select(
+            """
+            SELECT * FROM payment_refund
+            WHERE status = 'CREATED' AND updated_at < #{cutoff}
+            ORDER BY updated_at ASC
+            LIMIT #{limit}
+            """)
+    List<PaymentRefundDO> findStaleCreated(@Param("cutoff") OffsetDateTime cutoff, @Param("limit") int limit);
+
+    @Update(
+            """
+            UPDATE payment_refund
+            SET updated_at = now()
+            WHERE refund_no = #{refundNo} AND status = 'CREATED'
+            """)
+    int touchCreated(@Param("refundNo") String refundNo);
 }

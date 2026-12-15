@@ -191,17 +191,36 @@ public class AiRuntimeConfigService {
 
     /**
      * 沿用旧 Key 时要求主机名不变：防止管理员通过改 baseUrl 把已保存的 Key 外发到自控域名。
+     *
+     * <p>比较的是「生效 baseUrl」（配置行优先，空字段回退 {@code oc.ai.base-url} 环境默认值），
+     * 因为配置行 base_url 为空时实际使用环境变量里的 Key 与默认网关。读库失败或生效域名无法确认时
+     * 一律拒绝保存（fail-closed），避免把「无法校验」当成「允许改域名」。</p>
      */
     private void requireHostUnchangedWhenReusingKey(String normalizedBaseUrl) {
-        RuntimeRow row = readRow();
-        String storedBaseUrl = row == null ? null : row.baseUrl();
-        if (storedBaseUrl == null || storedBaseUrl.isBlank()) {
-            return;
+        RuntimeRow row = readRowForWrite();
+        String effectiveBaseUrl = firstNonBlank(row == null ? null : row.baseUrl(), properties.getBaseUrl());
+        if (effectiveBaseUrl == null || effectiveBaseUrl.isBlank()) {
+            throw fieldError("apiKey", "无法确认当前 AI 网关域名，请同时提交 API Key");
         }
-        String storedHost = hostOrNull(storedBaseUrl);
+        String storedHost = hostOrNull(effectiveBaseUrl);
         String nextHost = hostOrNull(normalizedBaseUrl);
-        if (storedHost != null && !storedHost.equalsIgnoreCase(nextHost)) {
+        if (storedHost == null || nextHost == null) {
+            throw fieldError("apiKey", "无法确认 AI 网关域名，请重新提交 API Key");
+        }
+        if (!storedHost.equalsIgnoreCase(nextHost)) {
             throw fieldError("apiKey", "更换 AI 网关域名时必须重新提交 API Key");
+        }
+    }
+
+    /**
+     * 写路径专用读取：读库失败不能让主机守卫放行，必须抛业务异常阻止保存。
+     */
+    private RuntimeRow readRowForWrite() {
+        try {
+            return queryRow();
+        } catch (RuntimeException exception) {
+            log.warn("AI 运行时配置读取失败，拒绝保存：reason={}", exception.getClass().getSimpleName());
+            throw new BizException(ErrorCode.INTERNAL_ERROR, Map.of("reason", "AI 运行时配置读取失败，无法校验网关域名，请稍后重试"));
         }
     }
 
@@ -254,27 +273,31 @@ public class AiRuntimeConfigService {
 
     private RuntimeRow readRow() {
         try {
-            List<RuntimeRow> rows = jdbcTemplate.query(
-                    SELECT_SQL,
-                    (resultSet, index) -> new RuntimeRow(
-                            resultSet.getObject("enabled", Boolean.class),
-                            resultSet.getString("base_url"),
-                            resultSet.getString("api_key_cipher"),
-                            resultSet.getString("model"),
-                            resultSet.getString("small_model"),
-                            resultSet.getObject("asr_enabled", Boolean.class),
-                            resultSet.getObject("tts_enabled", Boolean.class),
-                            resultSet.getObject("ocr_enabled", Boolean.class),
-                            resultSet.getObject("search_enabled", Boolean.class),
-                            resultSet.getObject("fetch_enabled", Boolean.class),
-                            resultSet.getString("tts_default_voice"),
-                            resultSet.getObject("updated_by", Long.class),
-                            resultSet.getObject("updated_at", OffsetDateTime.class)));
-            return rows.isEmpty() ? null : rows.getFirst();
+            return queryRow();
         } catch (RuntimeException exception) {
             log.warn("AI 运行时配置读取失败，回退环境默认值：reason={}", exception.getClass().getSimpleName());
             return null;
         }
+    }
+
+    private RuntimeRow queryRow() {
+        List<RuntimeRow> rows = jdbcTemplate.query(
+                SELECT_SQL,
+                (resultSet, index) -> new RuntimeRow(
+                        resultSet.getObject("enabled", Boolean.class),
+                        resultSet.getString("base_url"),
+                        resultSet.getString("api_key_cipher"),
+                        resultSet.getString("model"),
+                        resultSet.getString("small_model"),
+                        resultSet.getObject("asr_enabled", Boolean.class),
+                        resultSet.getObject("tts_enabled", Boolean.class),
+                        resultSet.getObject("ocr_enabled", Boolean.class),
+                        resultSet.getObject("search_enabled", Boolean.class),
+                        resultSet.getObject("fetch_enabled", Boolean.class),
+                        resultSet.getString("tts_default_voice"),
+                        resultSet.getObject("updated_by", Long.class),
+                        resultSet.getObject("updated_at", OffsetDateTime.class)));
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 
     String requireBaseUrl(String raw) {

@@ -18,6 +18,7 @@ import * as jdsApi from '@/api/jds'
 import * as resumesApi from '@/api/resumes'
 import { useAppStore } from '@/stores/app'
 import { useToast } from '@/composables/useToast'
+import { resolveInterviewConflict } from '@/utils/interviewConflict'
 
 const store = useAppStore()
 const route = useRoute()
@@ -51,6 +52,9 @@ const phase = ref<'idle' | 'creating' | 'preparing'>('idle')
 const startError = ref('')
 const startErrorCode = ref<string | null>(null)
 const conflictSessionId = ref('')
+/** 409 指向的旧会话已 FAILED/ABANDONED：只提示重新创建，不展示「继续面试」。 */
+const conflictClosed = ref(false)
+const quotaReloading = ref(false)
 let idempotencyKey: string | null = null
 let disposed = false
 
@@ -111,12 +115,17 @@ function clearPreview(): void {
 }
 
 const credits = computed(() => store.quota.interviewCredits)
-const quotaBlocked = computed(() => credits.value <= 0)
+/**
+ * 额度未知（加载失败）不等于 0 额度：仅在确认加载成功后按额度拦截，
+ * 避免网络抖动把用户误挡在创建页；真实不足由服务端 402 兜底。
+ */
+const quotaBlocked = computed(() => store.quotaLoaded && credits.value <= 0)
 /**
  * 每日上限 0 表示「不限制」（后端 QuotaService 用 cap <= 0 直接放行）。
  * 这里必须同口径判断，否则 0 >= 0 会让所有用户被永久挡在创建页。
  */
 const dailyBlocked = computed(() => {
+  if (!store.quotaLoaded) return false
   const daily = store.quota.daily
   if (!daily || daily.sessionsLimit <= 0) return false
   return daily.sessionsUsed >= daily.sessionsLimit
@@ -169,6 +178,17 @@ async function loadAll(): Promise<void> {
   }
 }
 
+async function retryQuota(): Promise<void> {
+  if (quotaReloading.value) return
+  quotaReloading.value = true
+  try {
+    const loaded = await store.loadQuota()
+    if (!loaded) toast('额度加载失败', 'error', '请稍后重试；若额度不足，创建时服务端会提示')
+  } finally {
+    quotaReloading.value = false
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms)
@@ -217,8 +237,10 @@ async function startInterview(): Promise<void> {
   startError.value = ''
   startErrorCode.value = null
   conflictSessionId.value = ''
+  conflictClosed.value = false
   phase.value = 'creating'
   if (!idempotencyKey) idempotencyKey = createRequestId()
+  let createdSessionId = ''
   try {
     const preview = pendingPreview.value
     const session = await interviewsApi.createInterview(
@@ -231,6 +253,7 @@ async function startInterview(): Promise<void> {
       },
       idempotencyKey,
     )
+    createdSessionId = session.id
     phase.value = 'preparing'
     if (session.status === 'CREATED') await interviewsApi.startInterview(session.id)
     const ready = await waitUntilReady(session.id)
@@ -244,15 +267,21 @@ async function startInterview(): Promise<void> {
     )
     await router.push({ name: 'interview-room', params: { id: session.id } })
   } catch (cause) {
+    // 失败后必须丢弃旧幂等键：同键重放会拿回原 FAILED/ABANDONED 会话，
+    // 再次 start 必然 409，形成「重试创建」死循环。
+    idempotencyKey = null
     phase.value = 'idle'
     startError.value = errorMessage(cause, '创建面试失败，请稍后重试')
     if (cause instanceof ApiError) {
       startErrorCode.value = cause.code
       if (cause.code === 'QUESTION_GEN_FAILED') await store.loadQuota()
       if (cause.status === 409) {
-        const sessionId = cause.details.sessionId ?? cause.details.session_id
-        conflictSessionId.value = typeof sessionId === 'string' ? sessionId : ''
-        if (!conflictSessionId.value) {
+        const conflict = resolveInterviewConflict(cause.details, createdSessionId)
+        conflictSessionId.value = conflict.sessionId
+        conflictClosed.value = conflict.closed
+        if (conflict.closed) {
+          startError.value = '上一次出题未成功，额度已返还；请点击「重新创建」重新发起面试。'
+        } else if (!conflictSessionId.value) {
           try {
             const page = await interviewsApi.listInterviews({ page: 1, size: 20 })
             const open = page.items.find(
@@ -288,6 +317,7 @@ watch(
       startError.value = ''
       startErrorCode.value = null
       conflictSessionId.value = ''
+      conflictClosed.value = false
     }
   },
   { deep: true },
@@ -365,6 +395,23 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <Alert
+            v-if="!loading && !store.quotaLoaded"
+            variant="warning"
+            title="额度信息加载失败"
+            description="暂时无法确认剩余额度，不会因此禁用开始；若额度不足，服务端会在创建时提示。"
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              class="mt-3"
+              :disabled="quotaReloading"
+              @click="retryQuota"
+            >
+              {{ quotaReloading ? '重新加载中…' : '重试加载额度' }}
+            </Button>
+          </Alert>
+
           <InterviewConfigPanel v-model="config" />
 
           <Alert
@@ -409,13 +456,13 @@ onBeforeUnmount(() => {
                 :disabled="starting"
                 @click="startInterview"
               >
-                重试创建
+                {{ startErrorCode === 'STATE_CONFLICT' ? '重新创建' : '重试创建' }}
               </Button>
             </div>
           </Alert>
 
           <p
-            v-if="startErrorCode === 'STATE_CONFLICT' && !conflictSessionId"
+            v-if="startErrorCode === 'STATE_CONFLICT' && !conflictSessionId && !conflictClosed"
             class="flex items-start gap-1.5 text-xs leading-5 text-text-muted"
           >
             <CircleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -427,7 +474,7 @@ onBeforeUnmount(() => {
           :resume="selectedResume"
           :jd="effectiveJd"
           :config="config"
-          :credits="credits"
+          :credits="store.quotaLoaded ? credits : null"
           :quota-blocked="quotaBlocked"
           :daily-blocked="dailyBlocked"
           :can-start="canStart"
@@ -445,7 +492,7 @@ onBeforeUnmount(() => {
         <div class="mx-auto flex max-w-6xl items-center gap-3">
           <div class="min-w-0 flex-1">
             <p class="truncate text-2xs text-text-muted">
-              预计 {{ estimatedMinutes }} 分钟 · 剩余 {{ credits }} 次面试额度
+              预计 {{ estimatedMinutes }} 分钟 · 剩余 {{ store.quotaLoaded ? credits : '--' }} 次面试额度
             </p>
             <p v-if="!canStart && missing.length" class="truncate text-xs text-warning-strong">
               {{ missing.join('；') }}

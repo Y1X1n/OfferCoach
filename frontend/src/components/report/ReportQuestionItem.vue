@@ -193,6 +193,12 @@ const rewrittenAnswer = computed(() => feedback.value?.rewrittenAnswer ?? null)
           {{ rewrittenAnswer }}
         </p>
         <p
+          v-else-if="!store.quotaLoaded"
+          class="mt-2 rounded-md border border-dashed border-border bg-surface-2/60 p-3 text-sm text-text-muted"
+        >
+          暂时无法确认套餐权益，请刷新页面后重试。
+        </p>
+        <p
           v-else-if="store.isPro"
           class="mt-2 rounded-md border border-dashed border-border bg-surface-2/60 p-3 text-sm text-text-muted"
         >

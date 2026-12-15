@@ -88,6 +88,50 @@ class EntitlementNotifierTest {
     }
 
     @Test
+    void retriesTransientClientErrorsLikeAuthOrNotFound() throws Exception {
+        HttpResponse<String> notFound = response(404);
+        when(http.send(anyString(), anyString(), anyMap(), anyString(), any(Duration.class)))
+                .thenReturn(notFound);
+
+        notifier.notify(order(1));
+
+        verify(orderRepository).updateNotify("OC-TEST", "FAILED", 8);
+        verify(exceptions, never()).record(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void retriesUnprocessableLikeForbiddenOrConflict() throws Exception {
+        HttpResponse<String> forbidden = response(403);
+        when(http.send(anyString(), anyString(), anyMap(), anyString(), any(Duration.class)))
+                .thenReturn(forbidden);
+
+        notifier.notify(order(1));
+
+        verify(orderRepository).updateNotify("OC-TEST", "FAILED", 8);
+        verify(exceptions, never()).record(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void retriesUnprocessableEntity422IsStillPermanent() throws Exception {
+        HttpResponse<String> rejected = response(422);
+        when(http.send(anyString(), anyString(), anyMap(), anyString(), any(Duration.class)))
+                .thenReturn(rejected);
+
+        notifier.notify(order(1));
+
+        verify(orderRepository).updateNotify("OC-TEST", "DEAD", 8);
+        verify(exceptions)
+                .record(
+                        eq("OC-TEST"),
+                        eq(1L),
+                        eq(PaymentExceptionKind.ENTITLEMENT_REJECTED),
+                        anyString(),
+                        eq(3900),
+                        eq(ChannelCode.WECHAT),
+                        eq("WX-1"));
+    }
+
+    @Test
     void keepsRetryingBeforeMaxAttempts() throws Exception {
         HttpResponse<String> failed = response(500);
         when(http.send(anyString(), anyString(), anyMap(), anyString(), any(Duration.class)))

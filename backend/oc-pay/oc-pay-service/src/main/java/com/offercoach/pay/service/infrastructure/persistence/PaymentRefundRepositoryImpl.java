@@ -3,10 +3,14 @@ package com.offercoach.pay.service.infrastructure.persistence;
 import com.offercoach.pay.service.application.port.PaymentRefundRepository;
 import com.offercoach.pay.service.domain.PaymentRefund;
 import com.offercoach.pay.service.domain.RefundStatus;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 退款仓储实现。
@@ -16,6 +20,7 @@ import org.springframework.stereotype.Repository;
 public class PaymentRefundRepositoryImpl implements PaymentRefundRepository {
 
     private final PaymentRefundMapper mapper;
+    private final PaymentOrderMapper orderMapper;
 
     @Override
     public Optional<PaymentRefund> findByOrderIdempotency(String orderNo, String idempotencyKey) {
@@ -36,8 +41,36 @@ public class PaymentRefundRepositoryImpl implements PaymentRefundRepository {
     }
 
     @Override
-    public boolean updateResult(String refundNo, RefundStatus status, String channelRefundId) {
-        return mapper.updateResult(refundNo, status.name(), channelRefundId) > 0;
+    @Transactional
+    public boolean completeSuccess(String refundNo, String channelRefundId, String orderNo) {
+        if (mapper.updateResult(refundNo, RefundStatus.SUCCESS.name(), channelRefundId) == 0) {
+            return false;
+        }
+        orderMapper.finalizeRefund(orderNo);
+        return true;
+    }
+
+    @Override
+    @Transactional
+    public boolean failAndRelease(String refundNo, String channelRefundId, String orderNo, int amountCents) {
+        if (mapper.updateResult(refundNo, RefundStatus.FAILED.name(), channelRefundId) == 0) {
+            return false;
+        }
+        orderMapper.releaseRefundAmount(orderNo, amountCents);
+        return true;
+    }
+
+    @Override
+    public List<PaymentRefund> findStaleCreated(Instant updatedBefore, int limit) {
+        OffsetDateTime cutoff = OffsetDateTime.ofInstant(updatedBefore, ZoneOffset.UTC);
+        return mapper.findStaleCreated(cutoff, limit).stream()
+                .map(PaymentRefundRepositoryImpl::toDomain)
+                .toList();
+    }
+
+    @Override
+    public void touch(String refundNo) {
+        mapper.touchCreated(refundNo);
     }
 
     private static PaymentRefund toDomain(PaymentRefundDO row) {

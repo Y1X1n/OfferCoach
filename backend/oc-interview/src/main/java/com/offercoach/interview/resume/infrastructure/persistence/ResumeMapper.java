@@ -104,6 +104,18 @@ public interface ResumeMapper {
             @Param("id") long id, @Param("parseStatus") String parseStatus, @Param("parseError") String parseError);
 
     /**
+     * 仅当简历仍处于待解析/解析中时进入 PARSING；已 FAILED（看门狗超时退款）或已 READY 时返回 0，
+     * 让迟到/重复的解析 worker 直接放弃，避免把状态改回 PARSING 后继续落库造成「已退款仍解析成功」。
+     */
+    @Update(
+            """
+            UPDATE resume
+            SET parse_status = 'PARSING', parse_error = NULL, updated_at = now()
+            WHERE id = #{id} AND deleted_at IS NULL AND parse_status IN ('PENDING', 'PARSING')
+            """)
+    int markParsing(@Param("id") long id);
+
+    /**
      * 看门狗：找出长时间停留在 PENDING/PARSING 的简历。
      */
     @Select(
@@ -127,7 +139,7 @@ public interface ResumeMapper {
                 summary_hash = #{summaryHash},
                 page_count = #{pageCount},
                 updated_at = now()
-            WHERE id = #{id} AND deleted_at IS NULL
+            WHERE id = #{id} AND deleted_at IS NULL AND parse_status = 'PARSING'
             """)
     int markReady(
             @Param("id") long id,

@@ -301,10 +301,25 @@ public class QuotaService {
         if (cap <= 0) {
             return;
         }
-        String key = RedisKeys.dailyResumeParse(userId, businessDate().format(DAY_KEY));
+        String key = dailyResumeParseKey(userId);
         if (!counterGuard.tryAcquire(key, cap, DAILY_RESUME_PARSE_TTL)) {
             throw new BizException(ErrorCode.QUOTA_EXCEEDED, Map.of("type", "DAILY_RESUME_PARSE", "cap", cap));
         }
+    }
+
+    /**
+     * 归还一次每日简历解析名额；用于建简历事务回滚 / 失败路径，避免 Redis 计数泄漏。
+     */
+    public void releaseDailyResumeParse(long userId) {
+        int cap = settingsService.snapshot().dailyResumeLimit();
+        if (cap <= 0) {
+            return;
+        }
+        counterGuard.release(dailyResumeParseKey(userId));
+    }
+
+    private String dailyResumeParseKey(long userId) {
+        return RedisKeys.dailyResumeParse(userId, businessDate().format(DAY_KEY));
     }
 
     /**
