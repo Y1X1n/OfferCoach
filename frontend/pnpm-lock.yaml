@@ -37,8 +37,8 @@ importers:
         specifier: ^2.11.0
         version: 2.11.0(vue@3.5.46(typescript@5.6.3))
       tailwind-merge:
-        specifier: ^2.5.5
-        version: 2.6.1
+        specifier: ^3.7.3
+        version: 3.7.3
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.6.3)
@@ -65,8 +65,8 @@ importers:
         specifier: ^10.16.0
         version: 10.16.0(jiti@1.21.7)
       eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@10.16.0(jiti@1.21.7))
+        specifier: ^10.2.0
+        version: 10.2.0(eslint@10.16.0(jiti@1.21.7))
       eslint-plugin-vue:
         specifier: ^10.13.0
         version: 10.13.0(@typescript-eslint/parser@8.72.1(eslint@10.16.0(jiti@1.21.7))(typescript@5.6.3))(eslint@10.16.0(jiti@1.21.7))(vue-eslint-parser@10.4.2(eslint@10.16.0(jiti@1.21.7)))
@@ -964,8 +964,8 @@ packages:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
 
-  eslint-config-prettier@10.1.8:
-    resolution: {integrity: sha512-82GZUjRS0p/jganf6q1rEO25VSoHH0hKPCTrgillPjdI/3bgBhAE1QzHrHTizjpRvy6pGAvKjDJtk2pF9NDq8w==}
+  eslint-config-prettier@10.2.0:
+    resolution: {integrity: sha512-cHIX3FC55lfB6ZTW6Gim/z4/y5kXu+GMGvlU8TJ6QzZFMs3M4SPiUvTx1jp8F7lE/hPv0pXAB3J7AcBo/DINvA==}
     hasBin: true
     peerDependencies:
       eslint: '>=7.0.0'
@@ -1579,8 +1579,8 @@ packages:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
 
-  tailwind-merge@2.6.1:
-    resolution: {integrity: sha512-Oo6tHdpZsGpkKG88HJ8RR1rg/RdnEkQEfMoEk2x1XRI3F1AxeU+ijRXpiVUF4UbLfcxxRGw6TbUINKYdWVsQTQ==}
+  tailwind-merge@3.7.3:
+    resolution: {integrity: sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==}
 
   tailwindcss@3.4.19:
     resolution: {integrity: sha512-3ofp+LL8E+pK/JuPLPggVAIaEuhvIz4qNcf3nA1Xn2o/7fb7s/TYpHhwGDv1ZU3PkBluUVaF8PyCHcm48cKLWQ==}
@@ -2585,7 +2585,7 @@ snapshots:
 
   escape-string-regexp@4.0.0: {}
 
-  eslint-config-prettier@10.1.8(eslint@10.16.0(jiti@1.21.7)):
+  eslint-config-prettier@10.2.0(eslint@10.16.0(jiti@1.21.7)):
     dependencies:
       eslint: 10.16.0(jiti@1.21.7)
 
@@ -3125,7 +3125,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  tailwind-merge@2.6.1: {}
+  tailwind-merge@3.7.3: {}
 
   tailwindcss@3.4.19:
     dependencies:
