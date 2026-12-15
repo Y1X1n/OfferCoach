@@ -110,7 +110,7 @@ Refresh Token 走 HttpOnly Cookie（`oc_rt`，Path `/api/v1/auth`）；业务接
 ## 测试
 
 ```bash
-mvn verify                  # 编译 + Spotless/Checkstyle + 单元测试 + ArchUnit（+ 报告，无覆盖率阈值门禁）
+mvn verify                  # 编译 + Spotless/Checkstyle + 单元测试 + ArchUnit + JaCoCo 报告与行覆盖率下限检查
 mvn -pl oc-gateway test     # 网关 /internal/** 403 拦截单元测试
 node scripts/smoke.mjs      # 冒烟：注册 → me → quota → refresh → logout → 失效校验（需已启动服务）
 ```

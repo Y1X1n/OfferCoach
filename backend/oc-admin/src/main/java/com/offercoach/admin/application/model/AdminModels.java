@@ -76,7 +76,7 @@ public final class AdminModels {
             String language) {}
 
     /**
-     * 已校验并标准化的导入条目；sourcePath 由服务按批次生成。
+     * 已校验并标准化的导入条目；sourcePath 固定为 admin-import，去重由 (source_repo, source_path, stem_hash) 唯一索引按题干生效。
      */
     public record ImportedQuestion(
             String title,

@@ -84,13 +84,13 @@ public interface InterviewQuestionMapper {
     int markAsked(@Param("sessionId") long sessionId, @Param("seq") int seq);
 
     /**
-     * 标记已作答；允许对已跳过的题目补答（跳过仍按 0 分计入报告，但契约允许补答）。
+     * 标记已作答；仅当前待答/已问题可作答（跳过题按 0 分计入报告，不可补答）。
      */
     @Update(
             """
             UPDATE interview_question
             SET status = 'ANSWERED'
-            WHERE id = #{questionId} AND status IN ('PENDING', 'ASKED', 'SKIPPED')
+            WHERE id = #{questionId} AND status IN ('PENDING', 'ASKED')
             """)
     int markAnswered(@Param("questionId") long questionId);
 

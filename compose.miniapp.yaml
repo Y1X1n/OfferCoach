@@ -22,7 +22,8 @@ x-ai-common: &ai-common
   depends_on:
     postgres:
       condition: service_healthy
-  mem_limit: 220m
+  # 各 AI 服务 Dockerfile 为 -Xmx256m -XX:MaxMetaspaceSize=128m，硬上限需高于堆+元空间+原生开销
+  mem_limit: 512m
   logging:
     driver: json-file
     options:

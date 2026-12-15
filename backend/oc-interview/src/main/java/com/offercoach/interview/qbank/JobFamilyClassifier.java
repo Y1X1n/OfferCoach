@@ -198,10 +198,11 @@ public final class JobFamilyClassifier {
                             "sre")));
 
     /**
-     * 歧义短 ASCII 词：必须按「非字母边界」匹配，避免 ai 命中 maintain/email、go 命中 good、web 命中 cobweb；
-     * 同时允许数字后缀（Vue3 / Web3 / CSS3）。其余 ASCII 词沿用子串匹配，避免 SpringBoot、MySQL8 等失配。
+     * 歧义 ASCII 词：必须按「非字母边界」匹配，避免 ai 命中 maintain/email、go 命中 good、web 命中 cobweb、
+     * java 命中 javascript、react 命中 reactive；同时允许数字后缀（Vue3 / Web3 / CSS3）。
+     * 其余 ASCII 词沿用子串匹配，避免 SpringBoot、MySQL8 等失配。
      */
-    private static final Set<String> AMBIGUOUS_ASCII = Set.of("ai", "go", "qa", "cv", "rag", "web");
+    private static final Set<String> AMBIGUOUS_ASCII = Set.of("ai", "go", "qa", "cv", "rag", "web", "java", "react");
 
     private static final Map<String, Pattern> ASCII_PATTERNS = new ConcurrentHashMap<>();
 

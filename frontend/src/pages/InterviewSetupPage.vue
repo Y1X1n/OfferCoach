@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
         <div class="mx-auto flex max-w-6xl items-center gap-3">
           <div class="min-w-0 flex-1">
             <p class="truncate text-2xs text-text-muted">
-              预计 {{ estimatedMinutes }} 分钟 · 剩余 {{ credits }} 次面试额度
+              预计 {{ estimatedMinutes }} 分钟 · 剩余 {{ store.quotaLoaded ? credits : '--' }} 次面试额度
             </p>
             <p v-if="!canStart && missing.length" class="truncate text-xs text-warning-strong">
               {{ missing.join('；') }}

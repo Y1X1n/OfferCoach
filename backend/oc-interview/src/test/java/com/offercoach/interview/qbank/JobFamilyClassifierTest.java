@@ -126,4 +126,12 @@ class JobFamilyClassifierTest {
         assertThat(JobFamilyClassifier.infer("工程师", "AIGC 产品研发")).isEqualTo("AI-Agent");
         assertThat(JobFamilyClassifier.infer("工程师", "使用 Golang 开发服务")).isEqualTo("后端");
     }
+
+    @Test
+    void asciiKeywordBoundariesAvoidCrossFamilySubstringHits() {
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 JavaScript 与 TypeScript 前端开发"))
+                .isEqualTo("前端");
+        assertThat(JobFamilyClassifier.infer("工程师", "熟悉 Java 后端开发")).isEqualTo("后端");
+        assertThat(JobFamilyClassifier.infer("工程师", "了解 reactive programming")).isNotEqualTo("前端");
+    }
 }

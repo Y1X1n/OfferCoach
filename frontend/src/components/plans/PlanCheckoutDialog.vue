@@ -151,7 +151,7 @@ async function pay(): Promise<void> {
   pollPaused.value = false
   pollError.value = ''
   try {
-    const created = await ordersApi.createOrder(
+    let created = await ordersApi.createOrder(
       { planCode, channel: channelCode },
       idempotencyKeyFor(planCode, channelCode),
     )
@@ -161,6 +161,24 @@ async function pay(): Promise<void> {
     if (disposed || !props.open || phase.value !== 'paying') {
       void cancelPendingOrder(created, '下单结果已失效')
       return
+    }
+    // 幂等键命中了上一笔终态订单（如上次渠道 prepay 失败留下的 FAILED 单）：
+    // 换新键重新下单一次，避免把终态订单当待支付订单去渲染二维码与轮询。
+    if (created.status !== 'CREATED' && created.status !== 'PAID') {
+      created = await ordersApi.createOrder(
+        { planCode, channel: channelCode },
+        idempotencyKeyFor(planCode, channelCode),
+      )
+      clearIdempotencyKey()
+      if (disposed || !props.open || phase.value !== 'paying') {
+        void cancelPendingOrder(created, '下单结果已失效')
+        return
+      }
+      if (created.status !== 'CREATED' && created.status !== 'PAID') {
+        phase.value = 'failed'
+        message.value = '下单未成功，请稍后重试'
+        return
+      }
     }
     order.value = created
     // 截止时间只取首次下单的 expiresAt，后续轮询刷新不覆盖
