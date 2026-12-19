@@ -6,6 +6,26 @@
  * 把该场其他题目的草稿留在浏览器里。前缀集中在这里，两处清理才不会再各清一半。</p>
  */
 export const DRAFT_KEY_PREFIX = 'oc_draft_'
+const OWNER_KEY = 'oc_interview_owner'
+
+export function interviewOwner(): string | null {
+  try {
+    return getStorage()?.getItem(OWNER_KEY) ?? null
+  } catch {
+    return null
+  }
+}
+
+export function bindInterviewOwner(id: string): void {
+  const owner = interviewOwner()
+  if (owner !== null && owner !== id) removeAllInterviewStorage()
+  try {
+    getStorage()?.setItem(OWNER_KEY, id)
+  } catch {
+    // 禁用本地存储时登录仍应可用。
+  }
+}
+
 export const TIMER_DEADLINE_KEY_PREFIX = 'oc_timer_'
 export const TIMER_REMAINING_KEY_PREFIX = 'oc_timer_rem_'
 
@@ -31,6 +51,11 @@ export function removeSessionStorage(sessionId: string, storage = getStorage()):
  */
 export function removeAllInterviewStorage(storage = getStorage()): number {
   if (!storage) return 0
+  try {
+    storage.removeItem(OWNER_KEY)
+  } catch {
+    return 0
+  }
   return removeByPrefixes(storage, [
     DRAFT_KEY_PREFIX,
     TIMER_DEADLINE_KEY_PREFIX,

@@ -17,6 +17,7 @@ import { useInterviewSpeech } from '@/composables/useInterviewSpeech'
 import { lookupFeedback } from '@/utils/feedbackStatus'
 import {
   DRAFT_KEY_PREFIX,
+  interviewOwner,
   TIMER_DEADLINE_KEY_PREFIX,
   TIMER_REMAINING_KEY_PREFIX,
   removeSessionStorage,
@@ -198,7 +199,11 @@ export function useInterviewRoom(sessionId: MaybeRefOrGetter<string>) {
     }
   }
 
+  const draftOwner = interviewOwner()
+
   function writeDraft(questionId: string, text: string): void {
+    // 登出或切换账号后，旧页面卸载时不能写回已清除的答案。
+    if (!draftOwner || draftOwner !== interviewOwner()) return
     try {
       if (text.trim()) localStorage.setItem(draftKey(questionId), text)
       else localStorage.removeItem(draftKey(questionId))

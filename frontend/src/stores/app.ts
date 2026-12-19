@@ -12,7 +12,7 @@ import * as authApi from '@/api/auth'
 import * as quotaApi from '@/api/quota'
 import * as usersApi from '@/api/users'
 import { setDisplayTimezone } from '@/utils/format'
-import { removeAllInterviewStorage } from '@/utils/interviewStorage'
+import { bindInterviewOwner, removeAllInterviewStorage } from '@/utils/interviewStorage'
 
 const EMPTY_QUOTA: Quota = {
   planCode: 'FREE',
@@ -52,11 +52,12 @@ export const useAppStore = defineStore('app', () => {
   const isPro = computed(() => quota.value.planCode === 'PRO')
 
   function applySession(res: AuthResponse): void {
+    bindInterviewOwner(res.user.id)
     setAccessToken(res.accessToken)
     tokenPresent.value = true
   }
 
-  function clearSession(): void {
+  function clearSession({ keepDrafts = false } = {}): void {
     clearAccessToken()
     tokenPresent.value = false
     user.value = null
@@ -64,7 +65,7 @@ export const useAppStore = defineStore('app', () => {
     quotaLoaded.value = false
     restoreAttempted.value = true
     setDisplayTimezone(null)
-    clearDrafts()
+    if (!keepDrafts) clearDrafts()
   }
 
   function clearDrafts(): void {
@@ -145,8 +146,8 @@ export const useAppStore = defineStore('app', () => {
       user.value = me
       await loadQuota()
       return true
-    } catch {
-      clearSession()
+    } catch (cause) {
+      clearSession({ keepDrafts: !(cause instanceof ApiError && cause.status === 401) })
       return false
     }
   }
