@@ -287,9 +287,12 @@ BACKUP_DIR=/var/backups/offercoach ./scripts/backup.sh
 ```
 
 - 脚本自带：`pg_restore --list` 归档校验（**坏备份比没有备份更危险**，会让人误以为可恢复）、
-  `SHA256SUMS`、按份数清理旧备份（`BACKUP_RETENTION`，默认 7）。
+  `SHA256SUMS`、按份数清理旧备份（`BACKUP_RETENTION` 必须是正整数，默认 7）。
+- 清理只针对带有效 `SHA256SUMS`、归档齐全的脚本备份目录，完整 / 仅数据库 / 仅文件三类各自计数；
+  只删除脚本生成的 dump、tar.gz 与 `SHA256SUMS`，目录中若有其他文件则保留目录并提示。
 - 宿主没装 `pg_dump` 时自动走容器（`DB_CONTAINER`，默认探测 `offercoach-postgres-1`）；
-  文件优先从运行中的 `oc-app` 容器 `docker cp`，不依赖额外镜像。
+  文件优先从运行中的 `oc-app` 容器 `docker cp`（默认识别 `offercoach-oc-app-1`、`offercoach-app-1`、`oc-app`，
+  同时存在多个匹配容器时报错并提示改用 `STORAGE_ROOT`），不依赖额外镜像。
 - 每季度做一次恢复演练：`pg_restore -d <临时库>` + `tar xzf` 到临时目录，跑通登录 → 面试 → 报告。
 - Redis 丢失会导致登录态失效与限流重置，需在事件中说明并强制重新登录。
 
