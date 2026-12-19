@@ -273,6 +273,8 @@ interface InterviewRoomState {
 ```
 
 - 草稿停笔 3 秒写 `localStorage`（key `oc_draft_<sessionId>_<questionId>`），刷新后恢复；切题、离开、卸载与 `beforeunload` 必须立即 flush；提交或跳过时清除。
+- 会话恢复区分失败原因：`401` 明确失效才清除草稿与计时；网络错误、超时、`403`、`5xx` 只清内存会话，草稿与计时保留，恢复登录后仍可读取。
+- `oc_interview_owner` 记录草稿所属用户；登录或恢复会话时若与上次不同则清空旧账号的草稿与计时，旧页面注销时的延迟写入会被丢弃。主动登出、账号注销与明确失效同样清除该键。
 - 离开页面前若存在未提交草稿，弹确认框。
 
 ## 6. SSE 封装（关键）
@@ -499,7 +501,7 @@ router.beforeEach(async (to) => {
 - 管理端不缓存敏感数据到 Service Worker；退出时清空 query cache。
 - CSP 由网关下发；前端不引入 `unsafe-eval` 依赖。
 
-> **本机偏好**：仅主题偏好（`oc_theme_pref`）、设备指纹（`oc_device_id`，随机 UUID）、简历版式（`oc_resume_layout_v1:{resumeId}`）与回答草稿（`oc_draft_<sessionId>_<questionId>`）保存在浏览器；不包含 Token、简历正文或回答正文以外的服务端实体。
+> **本机偏好**：仅主题偏好（`oc_theme_pref`）、设备指纹（`oc_device_id`，随机 UUID）、简历版式（`oc_resume_layout_v1:{resumeId}`）与回答草稿（`oc_draft_<sessionId>_<questionId>`、计时快照 `oc_timer_*`、所属用户标记 `oc_interview_owner`）保存在浏览器；不包含 Token、简历正文或回答正文以外的服务端实体。
 
 ## 14. 埋点与监控
 

@@ -46,6 +46,41 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('会话恢复与草稿', () => {
+  const key = 'oc_draft_1_2'
+  beforeEach(() => {
+    localStorage.setItem(key, '未提交的答案')
+    localStorage.setItem('oc_timer_1_2', '100')
+    localStorage.setItem('oc_interview_owner', '1')
+  })
+  afterEach(() => localStorage.clear())
+
+  it.each([0, 403, 502])('暂时失败 %i 时保留草稿和计时', async (status) => {
+    if (status) fetchMock.mockResolvedValueOnce(jsonResponse({}, status))
+    else fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    const store = useAppStore()
+    await expect(store.refresh()).resolves.toBe(false)
+    expect(store.isAuthenticated).toBe(false)
+    expect(localStorage.getItem(key)).toBe('未提交的答案')
+    expect(localStorage.getItem('oc_timer_1_2')).toBe('100')
+  })
+
+  it('明确失效后清除草稿和计时', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 401))
+    await useAppStore().refresh()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(localStorage.getItem('oc_timer_1_2')).toBeNull()
+  })
+
+  it.each(['1', '2'])('仅在原账号恢复时保留草稿，账号 %s', async (id) => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'valid', user: { id } }))
+      .mockResolvedValueOnce(jsonResponse({ id }))
+    await expect(useAppStore().refresh()).resolves.toBe(true)
+    expect(localStorage.getItem(key)).toBe(id === '1' ? '未提交的答案' : null)
+  })
+})
+
 describe('登出', () => {
   it('Refresh 明确失效时视为已登出，清本地会话', async () => {
     setAccessToken('expired')

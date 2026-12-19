@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/common/AppShell.vue'
-import { setSessionExpiredHandler } from '@/api/client'
+import { setSessionExpiredHandler, wasRefreshRejected } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useAppStore } from '@/stores/app'
 
@@ -143,7 +143,7 @@ router.beforeEach(async (to) => {
 /** 刷新失败时清空内存会话并回到登录页（保留回跳地址）。 */
 setSessionExpiredHandler(() => {
   const store = useAppStore()
-  store.clearSession()
+  store.clearSession({ keepDrafts: !wasRefreshRejected() })
   const current = router.currentRoute.value
   if (current.name === 'login') return
   void router.push({ name: 'login', query: { redirect: current.fullPath } })
