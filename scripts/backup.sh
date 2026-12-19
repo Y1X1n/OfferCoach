@@ -11,7 +11,7 @@
 #
 # 环境变量（与 compose.yaml 一致，缺省值仅供本机）：
 #   BACKUP_DIR         备份输出根目录，默认 ./backups
-#   BACKUP_RETENTION   保留份数，默认 7（按目录名倒序删除更旧的）
+#   BACKUP_RETENTION   完整、仅数据库、仅文件三种备份各自保留的份数，默认 7
 #   DB_CONTAINER       容器名，默认自动探测 offercoach-postgres-1
 #   DB_NAME / DB_USER  默认 offercoach / oc
 #   STORAGE_ROOT       上传文件目录，默认 docker volume `offercoach_appdata` 的挂载点；
@@ -39,7 +39,13 @@ case "${1:-}" in
   *) echo "用法：$0 [--db-only|--files-only]" >&2; exit 2 ;;
 esac
 
-mkdir -p "$TARGET"
+umask 077
+if [[ ! $BACKUP_RETENTION =~ ^[1-9][0-9]{0,8}$ ]]; then
+  echo 'BACKUP_RETENTION 必须为 1 到 999999999 的整数' >&2
+  exit 2
+fi
+mkdir -p -- "$BACKUP_DIR"
+mkdir -- "$TARGET"
 
 # ---- 数据库 ----
 # 宿主可能没装 pg_dump/pg_restore：能用容器就用容器，两边工具版本也与服务端一致。
@@ -91,7 +97,11 @@ backup_files() {
 
   local app
   app="$(docker ps --format '{{.Names}}' 2>/dev/null |
-    grep -E '^(offercoach-app-1|oc-app)$' | head -1 || true)"
+    grep -E '^(offercoach-oc-app-1|offercoach-app-1|oc-app)$' || true)"
+  if [[ $app == *$'\n'* ]]; then
+    echo '!! 匹配到多个应用容器，请指定 STORAGE_ROOT' >&2
+    return 1
+  fi
   if [ -n "$app" ]; then
     local stage="$TARGET/.storage-stage"
     echo "== 上传文件（从容器 $app 复制 /data/storage）"
@@ -120,21 +130,34 @@ backup_files() {
 echo "== 已写入 $TARGET"
 
 prune() {
-  local count
-  count="$(find "$BACKUP_DIR" -maxdepth 1 -mindepth 1 -type d | wc -l | tr -d ' ')"
-  if [ "$count" -le "$BACKUP_RETENTION" ]; then
-    return
-  fi
-  find "$BACKUP_DIR" -maxdepth 1 -mindepth 1 -type d | sort | head -n "$((count - BACKUP_RETENTION))" |
-    while read -r old; do
-      echo "== 清理过期备份 $old"
-      rm -rf "$old"
-    done
+  local dir stamp db files i
+  local -a backups=()
+  for dir in "$BACKUP_DIR"/????????T??????Z; do
+    stamp=${dir##*/}
+    [[ $stamp =~ ^[0-9]{8}T[0-9]{6}Z$ && -d $dir && ! -L $dir ]] || continue
+    [[ -s $dir/SHA256SUMS && ! -L $dir/SHA256SUMS ]] || continue
+    db="$dir/db-$stamp.dump"
+    files="$dir/storage-$stamp.tar.gz"
+    case "$mode" in
+      all) [[ -s $db && -s $files ]] || continue ;;
+      db) [[ -s $db && ! -e $files ]] || continue ;;
+      files) [[ -s $files && ! -e $db ]] || continue ;;
+    esac
+    backups+=("$dir")
+  done
+  for ((i=0; i<${#backups[@]}-BACKUP_RETENTION; i++)); do
+    dir=${backups[i]}
+    [[ $dir != "$TARGET" ]] || continue
+    stamp=${dir##*/}
+    echo "== 清理过期备份 $dir"
+    rm -f -- "$dir/db-$stamp.dump" "$dir/storage-$stamp.tar.gz" "$dir/SHA256SUMS"
+    rmdir -- "$dir" || echo "保留含其他文件的目录 $dir" >&2
+  done
 }
 prune
 
 echo
 echo "恢复提示："
-echo "  pg_restore -h <host> -U $DB_USER -d $DB_NAME --clean --if-exists $TARGET/db-$STAMP.dump"
-echo "  tar xzf $TARGET/storage-$STAMP.tar.gz -C <storage_root>"
+[ "$mode" = files ] || printf '  pg_restore -h <host> -U %q -d %q --clean --if-exists %q\n' "$DB_USER" "$DB_NAME" "$TARGET/db-$STAMP.dump"
+[ "$mode" = db ] || printf '  tar xzf %q -C <storage_root>\n' "$TARGET/storage-$STAMP.tar.gz"
 echo "异地复制本目录（对象存储 / 另一台机器）：本脚本只负责本地产出，异地与保留期由运维策略决定。"
